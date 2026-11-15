@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BatteryUnknown
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Battery0Bar
 import androidx.compose.material.icons.filled.Battery1Bar
 import androidx.compose.material.icons.filled.Battery2Bar
@@ -42,9 +44,7 @@ import androidx.compose.material.icons.filled.Battery6Bar
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.BatteryUnknown
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MyLocation
@@ -711,7 +711,7 @@ fun RoverConnectionSheet(
                             .height(48.dp)
                             .testTag("scan_ble_rovers_button")
                     ) {
-                        Icon(Icons.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             when {
@@ -866,7 +866,7 @@ fun batteryIconFor(
     isCharging: Boolean,
     urgency: BatteryUrgency
 ): ImageVector {
-    if (percent == null) return Icons.Filled.BatteryUnknown
+    if (percent == null) return Icons.AutoMirrored.Filled.BatteryUnknown
     if (isCharging) return Icons.Filled.BatteryChargingFull
     if (urgency == BatteryUrgency.CRITICAL_RETURN_HOME) return Icons.Filled.BatteryAlert
     return when {

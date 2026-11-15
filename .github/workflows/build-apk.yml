@@ -65,7 +65,7 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug --no-daemon --console=plain
 
       - name: Upload GreenGuardian APK
         uses: actions/upload-artifact@v6

@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.CoordSource
 import com.example.data.model.DetectionStatus
 import com.example.data.model.InvasiveDetection
-import com.google.firebase.Timestamp
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,7 +29,7 @@ class PlantReportExporterTest {
             status = DetectionStatus.CONFIRMED_INVASIVE,
             routeName = "North Pasture",
             eradicationAdvice = "Pull taproot, bag seeds, and monitor.",
-            createdAt = Timestamp(1_700_000_000L, 0)
+            createdAt = 1_700_000_000_000L
         )
     )
 

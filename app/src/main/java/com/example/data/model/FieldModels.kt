@@ -1,34 +1,24 @@
 package com.example.data.model
 
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
-
-@IgnoreExtraProperties
 data class RouteWaypoint(
     val lat: Double = 0.0,
     val lng: Double = 0.0
 )
 
-@IgnoreExtraProperties
 data class FieldRoute(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val name: String = "",
     val fieldLabel: String = "",
     val centerLat: Double = 0.0,
     val centerLng: Double = 0.0,
     val totalDistanceMeters: Double = 0.0,
     val waypoints: List<RouteWaypoint> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
 )
 
-@IgnoreExtraProperties
 data class InvasiveDetection(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val routeId: String = "",
     val routeName: String = "",
     val scanSessionId: String = "",
@@ -45,8 +35,8 @@ data class InvasiveDetection(
     val eradicationAdvice: String = "",
     val localThumbnailPath: String = "",
     val status: String = "pending_review",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
 )
 
 object DetectionStatus {

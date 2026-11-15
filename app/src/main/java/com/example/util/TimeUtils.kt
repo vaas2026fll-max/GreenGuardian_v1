@@ -1,6 +1,5 @@
 package com.example.util
 
-import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,8 +30,8 @@ object TimeUtils {
         return "${formatter.format(Date(epochMillis))} CST"
     }
 
-    fun formatCstTimestamp(timestamp: Timestamp?): String {
-        val millis = timestamp?.toDate()?.time ?: return "Just now (CST)"
+    fun formatCstTimestamp(epochMillis: Long?): String {
+        val millis = epochMillis ?: return "Just now (CST)"
         return formatCstDateTime(millis)
     }
 }

@@ -75,7 +75,7 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
             fi
           elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing and GOOGLE_SERVICES_JSON secret is not set. The APK will build, but Firebase Sign-In/Firestore/AI will prompt for setup on launch."
+            echo "::warning::app/google-services.json is missing and GOOGLE_SERVICES_JSON secret is not set. The app will launch and save routes/detections locally, while cloud AI scanning requires google-services.json."
           fi
 
       - name: Build Debug APK

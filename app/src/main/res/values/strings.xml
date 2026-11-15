@@ -5,13 +5,7 @@
     <string name="tab_scan_footage">Scan</string>
     <string name="tab_plant_log">Plants</string>
     <string name="tab_live_map">Live Map</string>
-    <string name="sign_in_title">Field Rover Command</string>
-    <string name="sign_in_subtitle">Plan autonomous rover paths, scan video frames for invasive species with corner GPS telemetry, and navigate directly to targets on your land.</string>
-    <string name="sign_in_google">Sign in with Google</string>
-    <string name="sign_out">Sign Out</string>
+    <string name="field_rover_subtitle">Field Rover Command</string>
     <string name="rover_connect_label">Connect Rover</string>
     <string name="rover_return_home_action">Return Home</string>
-    <string name="firebase_missing_title">Firebase Setup Needed</string>
-    <string name="firebase_missing_subtitle">This APK was built without app/google-services.json, so cloud sign-in, database sync, and AI scanning are inactive.</string>
-    <string name="firebase_missing_steps">To fix this:\n1. Open your project in Google AI Studio and download app/google-services.json (or export the APK directly from AI Studio).\n2. In GitHub, go to Settings → Secrets and variables → Actions and create a secret named GOOGLE_SERVICES_JSON with that file\'s contents.\n3. Re-run the Build GreenGuardian APK workflow and install the new APK.</string>
 </resources>

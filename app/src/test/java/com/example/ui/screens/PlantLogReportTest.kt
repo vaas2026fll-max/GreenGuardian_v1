@@ -3,7 +3,6 @@ package com.example.ui.screens
 import com.example.data.model.CoordSource
 import com.example.data.model.DetectionStatus
 import com.example.data.model.InvasiveDetection
-import com.google.firebase.Timestamp
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,7 +22,7 @@ class PlantLogReportTest {
                 status = DetectionStatus.CONFIRMED_INVASIVE,
                 routeName = "North Pasture",
                 eradicationAdvice = "Dig taproot 15cm deep before seed set.",
-                createdAt = Timestamp(1_700_000_000L, 0)
+                createdAt = 1_700_000_000_000L
             )
         )
 

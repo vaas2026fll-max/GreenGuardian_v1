@@ -18,7 +18,6 @@ import com.example.telemetry.RoverCommand
 import com.example.telemetry.RoverTelemetryManager
 import com.example.telemetry.RoverTelemetryState
 import com.example.util.GeoUtils
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,20 +141,15 @@ data class ActiveRouteMissionState(
 class GreenGuardianViewModel(
     private val repository: GreenGuardianRepository,
     private val frameAnalyzer: InvasiveFrameAnalyzer,
-    val currentUserId: String,
     private val telemetryManager: RoverTelemetryManager? = null
 ) : ViewModel() {
 
     val routesState: StateFlow<DataUiState<List<FieldRoute>>> = repository.observeRoutes()
         .map<List<FieldRoute>, DataUiState<List<FieldRoute>>> { DataUiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing routes", rootError)
-            emit(DataUiState.Error(rootError.localizedMessage ?: "Failed to load saved routes."))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing routes", error)
+            emit(DataUiState.Error(error.localizedMessage ?: "Failed to load saved routes."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -166,13 +160,9 @@ class GreenGuardianViewModel(
     val detectionsState: StateFlow<DataUiState<List<InvasiveDetection>>> = repository.observeDetections()
         .map<List<InvasiveDetection>, DataUiState<List<InvasiveDetection>>> { DataUiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing detections", rootError)
-            emit(DataUiState.Error(rootError.localizedMessage ?: "Failed to load detections."))
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing detections", error)
+            emit(DataUiState.Error(error.localizedMessage ?: "Failed to load detections."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -689,7 +679,7 @@ class GreenGuardianViewModel(
                         if (firstSavedId == null) firstSavedId = id
                     }
                     .onFailure { err ->
-                        Log.e(TAG, "Failed saving detection to Firestore", err)
+                        Log.e(TAG, "Failed saving detection to local database", err)
                     }
             }
         }

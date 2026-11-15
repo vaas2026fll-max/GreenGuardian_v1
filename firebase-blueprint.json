@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "FieldRoute": {
+      "title": "FieldRoute",
+      "description": "A user-planned autonomous rover patrol route drawn over a farm field.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Route display name."
+        },
+        "fieldLabel": {
+          "type": "string",
+          "description": "Optional field or crop description."
+        },
+        "centerLat": {
+          "type": "number",
+          "description": "Center latitude of the planned route."
+        },
+        "centerLng": {
+          "type": "number",
+          "description": "Center longitude of the planned route."
+        },
+        "totalDistanceMeters": {
+          "type": "number",
+          "description": "Total path length in meters."
+        },
+        "waypoints": {
+          "type": "array",
+          "description": "Ordered list of {lat, lng} waypoint objects (max 250)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "centerLat",
+        "centerLng",
+        "totalDistanceMeters",
+        "waypoints",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvasiveDetection": {
+      "title": "InvasiveDetection",
+      "description": "An invasive plant detection extracted from rover video footage with GPS coordinates and verification status.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "routeId": {
+          "type": "string",
+          "description": "Optional ID of the planned FieldRoute associated with this scan."
+        },
+        "routeName": {
+          "type": "string",
+          "description": "Display name of the associated route."
+        },
+        "scanSessionId": {
+          "type": "string",
+          "description": "Identifier grouping frames from a single footage scan."
+        },
+        "frameIndex": {
+          "type": "integer",
+          "description": "Zero-based index of the extracted video frame."
+        },
+        "frameTimestampMs": {
+          "type": "integer",
+          "description": "Timestamp within the rover video in milliseconds."
+        },
+        "speciesName": {
+          "type": "string",
+          "description": "Identified invasive plant species name."
+        },
+        "confidencePercent": {
+          "type": "integer",
+          "description": "AI detection confidence from 0 to 100."
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High"],
+          "description": "Invasive spread severity."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "GPS latitude of the detected invasive plant."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "GPS longitude of the detected invasive plant."
+        },
+        "coordSource": {
+          "type": "string",
+          "enum": ["corner_ocr", "route_interpolated", "manual_pin"],
+          "description": "How the coordinate was obtained."
+        },
+        "rawCornerCoordsText": {
+          "type": "string",
+          "description": "Raw coordinate text read from the video frame corner."
+        },
+        "visualNotes": {
+          "type": "string",
+          "description": "Visual description of the plant in the frame."
+        },
+        "eradicationAdvice": {
+          "type": "string",
+          "description": "Recommended safe removal method."
+        },
+        "localThumbnailPath": {
+          "type": "string",
+          "description": "Device-local file path to the compressed frame thumbnail."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_review", "confirmed_invasive", "false_positive", "eradicated"],
+          "description": "Verification and eradication lifecycle state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "scanSessionId",
+        "frameIndex",
+        "frameTimestampMs",
+        "speciesName",
+        "confidencePercent",
+        "severity",
+        "latitude",
+        "longitude",
+        "coordSource",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/FieldRoute" },
+      "description": "User-owned autonomous rover field routes."
+    },
+    "/users/{userId}/detections/{detectionId}": {
+      "schema": { "$ref": "#/entities/InvasiveDetection" },
+      "description": "User-owned invasive plant detections from rover footage."
+    }
+  }
+}

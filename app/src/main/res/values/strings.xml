@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">GreenGuardian</string>
+    <string name="tab_get_started">Start</string>
+    <string name="tab_plan_route">Plan Route</string>
+    <string name="tab_scan_footage">Scan</string>
+    <string name="tab_plant_log">Plants</string>
+    <string name="tab_live_map">Live Map</string>
+    <string name="sign_in_title">Field Rover Command</string>
+    <string name="sign_in_subtitle">Plan autonomous rover paths, scan video frames for invasive species with corner GPS telemetry, and navigate directly to targets on your land.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="rover_connect_label">Connect Rover</string>
+    <string name="rover_return_home_action">Return Home</string>
+</resources>

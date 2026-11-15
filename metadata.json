@@ -1,0 +1,6 @@
+{
+  "name": "GreenGuardian",
+  "description": "Plan agricultural rover routes, analyze uploaded rover footage frames with AI to detect invasive plants and GPS coordinates, and navigate directly to targets in the field.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

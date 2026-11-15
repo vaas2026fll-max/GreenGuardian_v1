@@ -1,0 +1,136 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLat(lat) {
+      return (lat is float || lat is int) && lat >= -90 && lat <= 90;
+    }
+
+    function isValidLng(lng) {
+      return (lng is float || lng is int) && lng >= -180 && lng <= 180;
+    }
+
+    function isValidFieldRoute(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'name', 'centerLat', 'centerLng',
+               'totalDistanceMeters', 'waypoints', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'name', 'fieldLabel', 'centerLat', 'centerLng',
+               'totalDistanceMeters', 'waypoints', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('fieldLabel' in data) || (data.fieldLabel is string && data.fieldLabel.size() <= 80)) &&
+             isValidLat(data.centerLat) &&
+             isValidLng(data.centerLng) &&
+             (data.totalDistanceMeters is float || data.totalDistanceMeters is int) &&
+             data.totalDistanceMeters >= 0 && data.totalDistanceMeters <= 1000000 &&
+             data.waypoints is list && data.waypoints.size() >= 2 && data.waypoints.size() <= 250 &&
+             data.waypoints[0] is map &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInvasiveDetection(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'scanSessionId', 'frameIndex', 'frameTimestampMs',
+               'speciesName', 'confidencePercent', 'severity',
+               'latitude', 'longitude', 'coordSource', 'status',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'routeId', 'routeName', 'scanSessionId', 'frameIndex', 'frameTimestampMs',
+               'speciesName', 'confidencePercent', 'severity',
+               'latitude', 'longitude', 'coordSource', 'rawCornerCoordsText',
+               'visualNotes', 'eradicationAdvice', 'localThumbnailPath', 'status',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             (!('routeId' in data) || (data.routeId is string && data.routeId.size() <= 128)) &&
+             (!('routeName' in data) || (data.routeName is string && data.routeName.size() <= 80)) &&
+             data.scanSessionId is string && data.scanSessionId.size() >= 1 && data.scanSessionId.size() <= 128 &&
+             data.frameIndex is int && data.frameIndex >= 0 && data.frameIndex <= 10000 &&
+             data.frameTimestampMs is int && data.frameTimestampMs >= 0 &&
+             data.speciesName is string && data.speciesName.size() >= 1 && data.speciesName.size() <= 100 &&
+             data.confidencePercent is int && data.confidencePercent >= 0 && data.confidencePercent <= 100 &&
+             data.severity in ['Low', 'Medium', 'High'] &&
+             isValidLat(data.latitude) &&
+             isValidLng(data.longitude) &&
+             data.coordSource in ['corner_ocr', 'route_interpolated', 'manual_pin'] &&
+             (!('rawCornerCoordsText' in data) || (data.rawCornerCoordsText is string && data.rawCornerCoordsText.size() <= 120)) &&
+             (!('visualNotes' in data) || (data.visualNotes is string && data.visualNotes.size() <= 500)) &&
+             (!('eradicationAdvice' in data) || (data.eradicationAdvice is string && data.eradicationAdvice.size() <= 500)) &&
+             (!('localThumbnailPath' in data) || (data.localThumbnailPath is string && data.localThumbnailPath.size() <= 300)) &&
+             data.status in ['pending_review', 'confirmed_invasive', 'false_positive', 'eradicated'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /routes/{routeId} {
+        allow get: if isOwner(userId) && isValidId(routeId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(routeId) &&
+                         isValidFieldRoute(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(routeId) &&
+                         isValidFieldRoute(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'fieldLabel', 'centerLat', 'centerLng',
+                           'totalDistanceMeters', 'waypoints', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(routeId);
+      }
+
+      match /detections/{detectionId} {
+        allow get: if isOwner(userId) && isValidId(detectionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(detectionId) &&
+                         incoming().status == 'pending_review' &&
+                         isValidInvasiveDetection(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(detectionId) &&
+                         isValidInvasiveDetection(incoming(), userId) &&
+                         existing().status in ['pending_review', 'confirmed_invasive'] &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'latitude', 'longitude', 'coordSource', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(detectionId);
+      }
+    }
+  }
+}

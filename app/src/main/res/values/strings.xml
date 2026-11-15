@@ -11,4 +11,7 @@
     <string name="sign_out">Sign Out</string>
     <string name="rover_connect_label">Connect Rover</string>
     <string name="rover_return_home_action">Return Home</string>
+    <string name="firebase_missing_title">Firebase Setup Needed</string>
+    <string name="firebase_missing_subtitle">This APK was built without app/google-services.json, so cloud sign-in, database sync, and AI scanning are inactive.</string>
+    <string name="firebase_missing_steps">To fix this:\n1. Open your project in Google AI Studio and download app/google-services.json (or export the APK directly from AI Studio).\n2. In GitHub, go to Settings → Secrets and variables → Actions and create a secret named GOOGLE_SERVICES_JSON with that file\'s contents.\n3. Re-run the Build GreenGuardian APK workflow and install the new APK.</string>
 </resources>

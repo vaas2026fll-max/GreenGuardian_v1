@@ -6,7 +6,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -30,16 +29,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Navigation
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -68,9 +63,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.ai.ExtractedFrame
 import com.example.ai.FrameAnalysisResult
 import com.example.ai.RecordedTelemetrySample
@@ -78,16 +75,21 @@ import com.example.data.model.CoordSource
 import com.example.data.model.DetectionStatus
 import com.example.data.model.FieldRoute
 import com.example.data.model.InvasiveDetection
+import com.example.ui.components.FieldVideoLibrarySection
 import com.example.ui.components.InAppRoverRecorderDialog
+import com.example.ui.components.VideoClipPreviewOverlay
 import com.example.ui.theme.InvasiveRed
 import com.example.ui.theme.InvasiveRedContainer
 import com.example.ui.theme.OnInvasiveRedContainer
 import com.example.ui.viewmodel.DataUiState
 import com.example.ui.viewmodel.ScanUiState
 import com.example.util.GeoUtils
-import com.example.util.PlantReportExporter
+import com.example.util.SavedFieldVideo
 import com.example.util.TimeUtils
+import com.example.util.VideoCaptureConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -116,6 +118,11 @@ fun ScanFootageScreen(
         Long,
         List<RecordedTelemetrySample>
     ) -> Unit,
+    onScanVideos: (
+        List<SavedFieldVideo>,
+        Int,
+        FieldRoute?
+    ) -> Unit = { _, _, _ -> },
     onScanImages: (
         List<Uri>,
         FieldRoute?,
@@ -135,7 +142,22 @@ fun ScanFootageScreen(
     var activeFilter by remember { mutableStateOf(DetectionFilter.ALL) }
     var inspectedDetection by remember { mutableStateOf<InvasiveDetection?>(null) }
     var showInAppCamera by remember { mutableStateOf(false) }
+    var previewedSavedVideo by remember { mutableStateOf<SavedFieldVideo?>(null) }
+    var savedVideos by remember { mutableStateOf<List<SavedFieldVideo>>(emptyList()) }
+    var selectedVideoNames by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var videoLibraryVersion by remember { mutableIntStateOf(0) }
     var liveCstTime by remember { mutableStateOf(TimeUtils.formatCstClock()) }
+
+    val context = LocalContext.current
+
+    LaunchedEffect(videoLibraryVersion) {
+        val loaded = withContext(Dispatchers.IO) {
+            VideoCaptureConfig.listSavedFieldVideos(context)
+        }
+        savedVideos = loaded
+        val existingNames = loaded.map { it.file.name }.toSet()
+        selectedVideoNames = selectedVideoNames.intersect(existingNames)
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -153,41 +175,39 @@ fun ScanFootageScreen(
         }
     }
 
-    val context = LocalContext.current
-    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
     var pendingCaptureStartMs by remember { mutableStateOf(0L) }
-    var pendingSystemActionIsVideo by remember { mutableStateOf<Boolean?>(null) }
+    var pendingSystemVideoRequest by remember { mutableStateOf(false) }
 
     val deviceVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CaptureVideo()
     ) { saved ->
-        val uri = pendingCaptureUri
-        pendingCaptureUri = null
-        if (saved && uri != null) {
-            onScanVideo(uri, frameCount, selectedRoute, pendingCaptureStartMs, emptyList())
+        val file = pendingCaptureFile
+        val startMs = pendingCaptureStartMs
+        pendingCaptureFile = null
+        if (saved && file != null && file.exists() && file.length() > 0L) {
+            val clipLat = if (hasLocationFix) userLat else selectedRoute?.centerLat
+            val clipLng = if (hasLocationFix) userLng else selectedRoute?.centerLng
+            VideoCaptureConfig.saveVideoMetadata(
+                videoFile = file,
+                recordedAtEpochMs = startMs,
+                latitude = clipLat,
+                longitude = clipLng,
+                qualityLabel = "1080p FHD"
+            )
+            selectedVideoNames = selectedVideoNames + file.name
+            videoLibraryVersion++
+        } else if (file != null) {
+            VideoCaptureConfig.deleteSavedVideo(file)
         }
     }
 
-    val devicePhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { saved ->
-        val uri = pendingCaptureUri
-        pendingCaptureUri = null
-        if (saved && uri != null) {
-            onScanImages(listOf(uri), selectedRoute, pendingCaptureStartMs, emptyList())
-        }
-    }
-
-    fun launchSystemCamera(isVideo: Boolean) {
+    fun launchSystemVideoCamera() {
         try {
-            val captureUri = PlantReportExporter.createCameraCaptureUri(context, isVideo = isVideo)
-            pendingCaptureUri = captureUri
+            val (file, captureUri) = VideoCaptureConfig.createDeviceVideoFileAndUri(context)
+            pendingCaptureFile = file
             pendingCaptureStartMs = System.currentTimeMillis()
-            if (isVideo) {
-                deviceVideoLauncher.launch(captureUri)
-            } else {
-                devicePhotoLauncher.launch(captureUri)
-            }
+            deviceVideoLauncher.launch(captureUri)
         } catch (e: Exception) {
             Toast.makeText(
                 context,
@@ -200,53 +220,29 @@ fun ScanFootageScreen(
     val systemCameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val requestedVideo = pendingSystemActionIsVideo
-        pendingSystemActionIsVideo = null
-        if (granted && requestedVideo != null) {
-            launchSystemCamera(requestedVideo)
+        val shouldLaunch = pendingSystemVideoRequest
+        pendingSystemVideoRequest = false
+        if (granted && shouldLaunch) {
+            launchSystemVideoCamera()
         } else if (!granted) {
             Toast.makeText(
                 context,
-                "Camera permission is required to capture field footage.",
+                "Camera permission is required to record field videos.",
                 Toast.LENGTH_SHORT
             ).show()
         }
     }
 
-    fun requestAndLaunchSystemCamera(isVideo: Boolean) {
+    fun requestAndLaunchSystemVideoCamera() {
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            launchSystemCamera(isVideo)
+            launchSystemVideoCamera()
         } else {
-            pendingSystemActionIsVideo = isVideo
+            pendingSystemVideoRequest = true
             systemCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    val videoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onScanVideo(uri, frameCount, selectedRoute, System.currentTimeMillis(), emptyList())
-        }
-    }
-
-    val documentVideoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onScanVideo(uri, frameCount, selectedRoute, System.currentTimeMillis(), emptyList())
-        }
-    }
-
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(10)
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            onScanImages(uris, selectedRoute, System.currentTimeMillis(), emptyList())
         }
     }
 
@@ -299,7 +295,7 @@ fun ScanFootageScreen(
                         }
                     }
                     Text(
-                        text = "Record rover video directly inside GreenGuardian for automatic frame scanning, or upload footage in one tap.",
+                        text = "Record HD field videos below, preview them with their GPS location and timestamp, and check which videos to scan for invasive plants.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -366,111 +362,57 @@ fun ScanFootageScreen(
                         ) {
                             Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(22.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Open Live Rover Camera", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.record_hd_video_cta), fontWeight = FontWeight.SemiBold)
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        OutlinedButton(
+                            onClick = { requestAndLaunchSystemVideoCamera() },
+                            enabled = !isScanning,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("device_video_camera_button")
                         ) {
-                            OutlinedButton(
-                                onClick = { requestAndLaunchSystemCamera(isVideo = true) },
-                                enabled = !isScanning,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("device_video_camera_button")
-                            ) {
-                                Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Device Video", maxLines = 1)
-                            }
-
-                            OutlinedButton(
-                                onClick = { requestAndLaunchSystemCamera(isVideo = false) },
-                                enabled = !isScanning,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("device_photo_camera_button")
-                            ) {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Device Photo", maxLines = 1)
-                            }
-                        }
-
-                        Text(
-                            text = "Or upload saved rover footage:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    videoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                    )
-                                },
-                                enabled = !isScanning,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("upload_rover_video_button")
-                            ) {
-                                Icon(Icons.Filled.VideoFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Gallery", maxLines = 1)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    documentVideoPickerLauncher.launch(arrayOf("video/*"))
-                                },
-                                enabled = !isScanning,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("browse_video_files_button")
-                            ) {
-                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Files", maxLines = 1)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    imagePickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                enabled = !isScanning,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("upload_rover_frames_button")
-                            ) {
-                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Photos", maxLines = 1)
-                            }
+                            Icon(Icons.Filled.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Record with Device Video Camera")
                         }
                     }
                 }
+            }
+
+            item {
+                FieldVideoLibrarySection(
+                    savedVideos = savedVideos,
+                    selectedVideoNames = selectedVideoNames,
+                    isScanning = isScanning,
+                    onToggleSelection = { fileName ->
+                        selectedVideoNames = if (fileName in selectedVideoNames) {
+                            selectedVideoNames - fileName
+                        } else {
+                            selectedVideoNames + fileName
+                        }
+                    },
+                    onSelectAll = {
+                        selectedVideoNames = savedVideos.map { it.file.name }.toSet()
+                    },
+                    onClearSelection = {
+                        selectedVideoNames = emptySet()
+                    },
+                    onPlayVideo = { clip -> previewedSavedVideo = clip },
+                    onDeleteVideo = { clip ->
+                        VideoCaptureConfig.deleteSavedVideo(clip.file)
+                        selectedVideoNames = selectedVideoNames - clip.file.name
+                        videoLibraryVersion++
+                    },
+                    onScanSelectedVideos = {
+                        val chosen = savedVideos.filter { it.file.name in selectedVideoNames }
+                        if (chosen.isNotEmpty()) {
+                            onScanVideos(chosen, frameCount, selectedRoute)
+                        }
+                    }
+                )
             }
 
             when (scanState) {
@@ -673,7 +615,7 @@ fun ScanFootageScreen(
                             )
                             Text(
                                 text = if (detections.isEmpty()) {
-                                    "Upload rover video footage above. Any frames containing invasive plants will appear here with exact GPS coordinates."
+                                    "Record a field video and check it in Field Videos above to scan for invasive plants with GPS coordinates."
                                 } else {
                                     "Try switching the filter chip above to view all detections."
                                 },
@@ -773,17 +715,54 @@ fun ScanFootageScreen(
             userLng = userLng,
             hasLocationFix = hasLocationFix,
             onUpdateUserLocation = onUpdateUserLocation,
+            onVideoRecorded = { videoUri, startMs, telemetry ->
+                showInAppCamera = false
+                videoLibraryVersion++
+                onScanVideo(videoUri, frameCount, selectedRoute, startMs, telemetry)
+            },
             onFramesCaptured = { uris, startMs, telemetry ->
                 showInAppCamera = false
                 onScanImages(uris, selectedRoute, startMs, telemetry)
             },
+            onVideoSavedToLibrary = {
+                videoLibraryVersion++
+            },
             onLaunchSystemCameraVideo = {
-                requestAndLaunchSystemCamera(isVideo = true)
+                showInAppCamera = false
+                requestAndLaunchSystemVideoCamera()
             },
             onClose = { showInAppCamera = false }
         )
     }
+
+    previewedSavedVideo?.let { clip ->
+        BackHandler {
+            previewedSavedVideo = null
+        }
+        val clipTelemetry = if (clip.latitude != null && clip.longitude != null) {
+            listOf(RecordedTelemetrySample(0L, clip.latitude, clip.longitude))
+        } else {
+            emptyList()
+        }
+        VideoClipPreviewOverlay(
+            videoUri = clip.uri,
+            durationSeconds = (clip.durationMs / 1000L).toInt().coerceIn(1, VideoCaptureConfig.MAX_CLIP_DURATION_SECONDS),
+            qualityLabel = clip.qualityLabel,
+            fileSizeBytes = clip.fileSizeBytes,
+            latitude = clip.latitude,
+            longitude = clip.longitude,
+            recordedAtEpochMs = clip.createdAtEpochMs,
+            onScanVideo = {
+                previewedSavedVideo = null
+                onScanVideo(clip.uri, frameCount, selectedRoute, clip.createdAtEpochMs, clipTelemetry)
+            },
+            onRetake = null,
+            onKeepAndClose = { previewedSavedVideo = null }
+        )
+    }
 }
+
+
 
 @Composable
 private fun SeparatedFramesStrip(

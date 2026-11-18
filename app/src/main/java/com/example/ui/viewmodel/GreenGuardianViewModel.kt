@@ -18,6 +18,7 @@ import com.example.telemetry.RoverCommand
 import com.example.telemetry.RoverTelemetryManager
 import com.example.telemetry.RoverTelemetryState
 import com.example.util.GeoUtils
+import com.example.util.SavedFieldVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -593,6 +594,141 @@ class GreenGuardianViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to extract or scan rover video", e)
                 _scanState.value = ScanUiState.Error(e.localizedMessage ?: "Failed to scan rover video.")
+            }
+        }
+    }
+
+    fun scanRoverVideos(
+        appContext: Context,
+        clips: List<SavedFieldVideo>,
+        frameCountPerVideo: Int,
+        associatedRoute: FieldRoute?
+    ) {
+        if (clips.isEmpty()) return
+        if (clips.size == 1) {
+            val clip = clips.first()
+            val telemetry = if (clip.latitude != null && clip.longitude != null) {
+                listOf(RecordedTelemetrySample(0L, clip.latitude, clip.longitude))
+            } else {
+                emptyList()
+            }
+            scanRoverVideo(
+                appContext = appContext,
+                videoUri = clip.uri,
+                frameCount = frameCountPerVideo,
+                associatedRoute = associatedRoute,
+                captureStartEpochMs = clip.createdAtEpochMs,
+                recordedTelemetry = telemetry
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _scanState.value = ScanUiState.ExtractingFrames(
+                "Preparing ${clips.size} selected videos for invasive species scan..."
+            )
+            try {
+                data class TaggedFrame(
+                    val frame: ExtractedFrame,
+                    val durationMs: Long,
+                    val clipLat: Double?,
+                    val clipLng: Double?
+                )
+
+                val allTagged = mutableListOf<TaggedFrame>()
+                var globalIndex = 0
+
+                clips.forEachIndexed { clipIdx, clip ->
+                    _scanState.value = ScanUiState.ExtractingFrames(
+                        "Separating frames from video ${clipIdx + 1} of ${clips.size}..."
+                    )
+                    val (durationMs, extracted) = frameAnalyzer.extractFramesFromVideo(
+                        context = appContext,
+                        videoUri = clip.uri,
+                        maxFrames = frameCountPerVideo,
+                        captureStartEpochMs = clip.createdAtEpochMs
+                    )
+                    extracted.forEach { frame ->
+                        allTagged.add(
+                            TaggedFrame(
+                                frame = frame.copy(frameIndex = globalIndex++),
+                                durationMs = durationMs,
+                                clipLat = clip.latitude,
+                                clipLng = clip.longitude
+                            )
+                        )
+                    }
+                }
+
+                if (allTagged.isEmpty()) {
+                    _scanState.value = ScanUiState.Error(
+                        "No video frames could be decoded from the selected videos."
+                    )
+                    return@launch
+                }
+
+                val allFrames = allTagged.map { it.frame }
+                val results = mutableListOf<FrameAnalysisResult>()
+                val scanSessionId = "scan_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                val defaultLat = associatedRoute?.centerLat ?: _userLocation.value.latitude
+                val defaultLng = associatedRoute?.centerLng ?: _userLocation.value.longitude
+                var savedCount = 0
+                var firstSavedId: String? = null
+
+                for ((idx, tagged) in allTagged.withIndex()) {
+                    _scanState.value = ScanUiState.Scanning(
+                        currentFrame = idx + 1,
+                        totalFrames = allTagged.size,
+                        extractedFrames = allFrames,
+                        completedResults = results.toList()
+                    )
+                    val analysis = frameAnalyzer.analyzeFrame(tagged.frame)
+                    results.add(analysis)
+
+                    if (analysis.hasInvasivePlant) {
+                        val telemetry = if (tagged.clipLat != null && tagged.clipLng != null) {
+                            listOf(RecordedTelemetrySample(0L, tagged.clipLat, tagged.clipLng))
+                        } else {
+                            emptyList()
+                        }
+                        val detection = analysis.toDetection(
+                            route = associatedRoute,
+                            totalDurationMs = tagged.durationMs,
+                            scanSessionId = scanSessionId,
+                            fallbackLat = tagged.clipLat ?: defaultLat,
+                            fallbackLng = tagged.clipLng ?: defaultLng,
+                            recordedTelemetry = telemetry
+                        )
+                        repository.saveDetection(detection)
+                            .onSuccess { id ->
+                                savedCount++
+                                if (firstSavedId == null) firstSavedId = id
+                            }
+                            .onFailure { err ->
+                                Log.e(TAG, "Failed saving detection to local database", err)
+                            }
+                    }
+                }
+
+                if (firstSavedId != null) {
+                    _activeTargetDetectionId.value = firstSavedId
+                }
+                _scanState.value = ScanUiState.Completed(
+                    extractedFrames = allFrames,
+                    results = results,
+                    invasiveSavedCount = savedCount
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Multi-video frame scan timed out", e)
+                _scanState.value = ScanUiState.Error("Video scan timed out. Try selecting fewer videos or fewer frames.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "Out of memory decoding selected videos", e)
+                _scanState.value = ScanUiState.Error("Selected videos exceed available memory. Try scanning fewer videos at once.")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to scan selected videos", e)
+                _scanState.value = ScanUiState.Error(e.localizedMessage ?: "Failed to scan selected videos.")
             }
         }
     }

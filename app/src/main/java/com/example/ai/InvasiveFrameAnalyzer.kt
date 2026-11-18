@@ -11,16 +11,10 @@ import com.example.data.model.FieldRoute
 import com.example.data.model.InvasiveDetection
 import com.example.util.GeoUtils
 import com.example.util.TimeUtils
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -107,7 +101,7 @@ data class FrameAnalysisResult(
         val stampNote = when {
             rawCornerCoordsText.isNotBlank() -> rawCornerCoordsText
             liveSample != null -> "In-App GPS (${TimeUtils.formatCstClock(capturedAtEpochMs)})"
-            else -> "Captured ${TimeUtils.formatCstClock(capturedAtEpochMs)}"
+            else -> "Pl@ntNet (${TimeUtils.formatCstClock(capturedAtEpochMs)})"
         }
 
         return InvasiveDetection(
@@ -130,56 +124,9 @@ data class FrameAnalysisResult(
     }
 }
 
-class InvasiveFrameAnalyzer {
-
-    private val frameSchema = Schema.obj(
-        properties = mapOf(
-            "hasInvasivePlant" to Schema.boolean(
-                description = "True if an invasive or noxious weed/plant is visible in the frame."
-            ),
-            "speciesName" to Schema.string(
-                description = "Common name of the invasive plant species (or 'None' if no invasive plant)."
-            ),
-            "confidencePercent" to Schema.integer(
-                description = "Detection confidence percentage from 0 to 100."
-            ),
-            "severity" to Schema.enumeration(
-                values = listOf("Low", "Medium", "High"),
-                description = "Infestation severity in this frame."
-            ),
-            "cornerCoordsFound" to Schema.boolean(
-                description = "True if numeric GPS latitude/longitude coordinates are visibly stamped in any corner of the frame."
-            ),
-            "rawCornerCoordsText" to Schema.string(
-                description = "Exact text of the coordinate stamp read from the corner of the frame, or empty string."
-            ),
-            "latitude" to Schema.double(
-                description = "Parsed decimal latitude from the corner overlay, or null if not found.",
-                nullable = true
-            ),
-            "longitude" to Schema.double(
-                description = "Parsed decimal longitude from the corner overlay, or null if not found.",
-                nullable = true
-            ),
-            "visualNotes" to Schema.string(
-                description = "Brief visual description of where the plant appears in the frame."
-            ),
-            "eradicationAdvice" to Schema.string(
-                description = "Concise, safe physical or agricultural removal guidance for the farmer."
-            )
-        ),
-        optionalProperties = listOf("latitude", "longitude", "rawCornerCoordsText")
-    )
-
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = frameSchema
-            }
-        )
-    }
+class InvasiveFrameAnalyzer(
+    private val plantNetClient: PlantNetApiClient = PlantNetApiClient()
+) {
 
     suspend fun extractFramesFromVideo(
         context: Context,
@@ -223,7 +170,7 @@ class InvasiveFrameAnalyzer {
                     if (scaled !== rawBitmap) rawBitmap.recycle()
                     val thumbFile = File(thumbDir, "frame_${sessionTag}_$i.jpg")
                     FileOutputStream(thumbFile).use { out ->
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
                     }
                     scaled.recycle()
                     frames.add(
@@ -278,54 +225,17 @@ class InvasiveFrameAnalyzer {
     }
 
     suspend fun analyzeFrame(frame: ExtractedFrame): FrameAnalysisResult {
-        val promptText = """
-            You are an agricultural robotics vision system analyzing a single video frame captured by an autonomous field rover.
-            Perform two tasks carefully:
-            1. Invasive Plant Detection: Inspect the ground and foliage for invasive or noxious agricultural weeds (e.g., Canada Thistle, Kudzu, Giant Hogweed, Purple Loosestrife, Japanese Knotweed, Himalayan Blackberry, Garlic Mustard, Ragweed, Johnsongrass, Palmer Amaranth, or clearly invasive weeds). Set hasInvasivePlant=true only if an invasive weed is reasonably visible.
-            2. Corner GPS Telemetry OCR: Check all four corners (top-left, top-right, bottom-left, bottom-right) for any real-time stamped GPS coordinates (decimal degrees like "37.42205, -122.08402" or DMS/lat-lon labels). If present, set cornerCoordsFound=true, copy the exact text to rawCornerCoordsText, and convert to decimal latitude and longitude. If no coordinates appear in the corners, set cornerCoordsFound=false and latitude/longitude=null.
-        """.trimIndent()
-
-        val bitmap = withContext(Dispatchers.IO) {
-            BitmapFactory.decodeFile(frame.localThumbnailPath)
-        } ?: throw IllegalStateException("Could not read extracted frame image from disk.")
-
+        val imageFile = File(frame.localThumbnailPath)
         return try {
             val response = withTimeout(60_000L) {
-                model.generateContent(
-                    content {
-                        image(bitmap)
-                        text(promptText)
-                    }
-                )
+                plantNetClient.identifyImage(imageFile)
             }
-            val jsonText = response.text ?: throw IllegalStateException("AI model returned an empty response.")
-            val json = JSONObject(jsonText)
-            val lat = if (json.isNull("latitude")) null else json.optDouble("latitude")
-            val lng = if (json.isNull("longitude")) null else json.optDouble("longitude")
-
-            FrameAnalysisResult(
-                frameIndex = frame.frameIndex,
-                timestampMs = frame.timestampMs,
-                capturedAtEpochMs = frame.capturedAtEpochMs,
-                localThumbnailPath = frame.localThumbnailPath,
-                hasInvasivePlant = json.optBoolean("hasInvasivePlant", false),
-                speciesName = json.optString("speciesName", "None"),
-                confidencePercent = json.optInt("confidencePercent", 0).coerceIn(0, 100),
-                severity = json.optString("severity", "Medium"),
-                cornerCoordsFound = json.optBoolean("cornerCoordsFound", false),
-                rawCornerCoordsText = json.optString("rawCornerCoordsText", ""),
-                latitude = if (lat != null && !lat.isNaN()) lat else null,
-                longitude = if (lng != null && !lng.isNaN()) lng else null,
-                visualNotes = json.optString("visualNotes", ""),
-                eradicationAdvice = json.optString("eradicationAdvice", "")
-            )
+            PlantNetApiClient.toFrameAnalysisResult(frame, response)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Frame ${frame.frameIndex} AI analysis failed", e)
+            Log.e(TAG, "Frame ${frame.frameIndex} Pl@ntNet analysis failed", e)
             throw e
-        } finally {
-            bitmap.recycle()
         }
     }
 

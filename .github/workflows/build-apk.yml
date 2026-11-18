@@ -64,18 +64,14 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Restore google-services.json from secret (if provided)
+      - name: Configure Pl@ntNet API key from secret (if provided)
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          PLANTNET_API_KEY: ${{ secrets.PLANTNET_API_KEY }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
-            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-            fi
-          elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json is missing and GOOGLE_SERVICES_JSON secret is not set. The app will launch and save routes/detections locally, while cloud AI scanning requires google-services.json."
+          if [ -n "$PLANTNET_API_KEY" ]; then
+            printf 'PLANTNET_API_KEY=%s\n' "$PLANTNET_API_KEY" > .env
+          else
+            echo "::warning::PLANTNET_API_KEY secret is not set. Add PLANTNET_API_KEY in GitHub Actions secrets to enable Pl@ntNet plant identification."
           fi
 
       - name: Build Debug APK

@@ -90,14 +90,28 @@ import com.example.util.GeoUtils
 import com.example.util.TimeUtils
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
+
+private suspend fun <T> Task<T>.awaitOrNull(): T? = suspendCancellableCoroutine { cont ->
+    addOnSuccessListener { result ->
+        if (cont.isActive) cont.resume(result)
+    }
+    addOnFailureListener {
+        if (cont.isActive) cont.resume(null)
+    }
+    addOnCanceledListener {
+        if (cont.isActive) cont.resume(null)
+    }
+}
 
 @Composable
 fun PlanRouteScreen(
@@ -169,9 +183,9 @@ fun PlanRouteScreen(
                 val client = LocationServices.getFusedLocationProviderClient(context)
                 val fusedLoc = try {
                     withTimeoutOrNull(4500L) {
-                        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).await()
+                        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).awaitOrNull()
                     } ?: withTimeoutOrNull(2000L) {
-                        client.lastLocation.await()
+                        client.lastLocation.awaitOrNull()
                     }
                 } catch (e: CancellationException) {
                     throw e

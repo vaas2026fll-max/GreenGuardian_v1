@@ -55,7 +55,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.InvasiveFrameAnalyzer
-import com.example.ai.configureAppCheck
 import com.example.data.repository.GreenGuardianRepository
 import com.example.telemetry.RoverTelemetryManager
 import com.example.ui.components.RoverBatteryStatusBar
@@ -86,9 +85,6 @@ private val GreenGuardianTabs = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1: Configure Firebase App Check with launch intent before any UI or ViewModels
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
         setContent {
@@ -299,6 +295,14 @@ fun GreenGuardianShell() {
                                     associatedRoute = route,
                                     captureStartEpochMs = startEpochMs,
                                     recordedTelemetry = telemetry
+                                )
+                            },
+                            onScanVideos = { clips, countPerVideo, route ->
+                                viewModel.scanRoverVideos(
+                                    appContext = appContext,
+                                    clips = clips,
+                                    frameCountPerVideo = countPerVideo,
+                                    associatedRoute = route
                                 )
                             },
                             onScanImages = { uris, route, startMs, telemetry ->

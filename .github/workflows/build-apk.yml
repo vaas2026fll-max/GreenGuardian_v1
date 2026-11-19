@@ -68,14 +68,18 @@ jobs:
         env:
           PLANTNET_API_KEY: ${{ secrets.PLANTNET_API_KEY }}
         run: |
-          if [ -n "$PLANTNET_API_KEY" ]; then
-            printf 'PLANTNET_API_KEY=%s\n' "$PLANTNET_API_KEY" > .env
+          CLEAN_KEY="$(printf '%s' "$PLANTNET_API_KEY" | tr -d '\r\n' | sed -e 's/^[[:space:]"'"'"']*//' -e 's/[[:space:]"'"'"']*$//')"
+          if [ -n "$CLEAN_KEY" ]; then
+            printf 'PLANTNET_API_KEY=%s\n' "$CLEAN_KEY" > .env
+            echo "Configured PLANTNET_API_KEY from GitHub Secrets (length: ${#CLEAN_KEY})."
           else
             echo "::warning::PLANTNET_API_KEY secret is not set. Add PLANTNET_API_KEY in GitHub Actions secrets to enable Pl@ntNet plant identification."
           fi
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --console=plain
+        run: |
+          rm -rf app/build/generated/source/buildConfig
+          gradle :app:assembleDebug --no-daemon --no-configuration-cache --console=plain
 
       - name: Upload GreenGuardian APK
         uses: actions/upload-artifact@v6

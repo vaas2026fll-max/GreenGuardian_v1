@@ -46,10 +46,10 @@ class PlantNetApiClient(
         .build()
 
     suspend fun identifyImage(imageFile: File): PlantNetIdentifyResponse? = withContext(Dispatchers.IO) {
-        val apiKey = apiKeyProvider().trim()
+        val apiKey = sanitizeApiKey(apiKeyProvider())
         if (apiKey.isEmpty() || apiKey == DEFAULT_PLACEHOLDER_KEY) {
             throw IllegalStateException(
-                "Pl@ntNet API key is not configured. Add PLANTNET_API_KEY in AI Studio's Secrets panel (from https://my.plantnet.org/)."
+                "Pl@ntNet API key is not configured. Add PLANTNET_API_KEY in AI Studio's Secrets panel (or GitHub Actions Secrets) and rebuild."
             )
         }
         if (!imageFile.exists() || imageFile.length() == 0L) {
@@ -75,6 +75,8 @@ class PlantNetApiClient(
 
         val request = Request.Builder()
             .url(url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "GreenGuardian-Android/1.0")
             .post(multipartBody)
             .build()
 
@@ -84,9 +86,13 @@ class PlantNetApiClient(
                 200 -> parsePlantNetResponse(bodyText)
                 // Pl@ntNet returns 404 when no recognizable plant appears in the frame
                 404 -> null
-                401, 403 -> throw IOException(
-                    "Pl@ntNet rejected the API key (HTTP ${response.code}). Verify PLANTNET_API_KEY from https://my.plantnet.org/."
-                )
+                401, 403 -> {
+                    val detail = extractErrorMessage(bodyText)
+                    throw IOException(
+                        "Pl@ntNet rejected the API key (HTTP ${response.code}: $detail). " +
+                            "Check PLANTNET_API_KEY and ensure no IP/domain restriction blocks mobile requests on https://my.plantnet.org/."
+                    )
+                }
                 429 -> throw IOException(
                     "Pl@ntNet daily identification quota reached (HTTP 429). Try again tomorrow or upgrade your Pl@ntNet plan."
                 )
@@ -102,6 +108,14 @@ class PlantNetApiClient(
         const val DEFAULT_PROJECT = "all"
         const val DEFAULT_PLACEHOLDER_KEY = "PLANTNET_API_KEY_DEFAULT_VALUE"
         const val MIN_INVASIVE_CONFIDENCE_PERCENT = 15
+
+        fun sanitizeApiKey(raw: String): String =
+            raw.trim().trim('"', '\'').trim()
+
+        fun isKeyConfigured(): Boolean {
+            val cleaned = sanitizeApiKey(BuildConfig.PLANTNET_API_KEY)
+            return cleaned.isNotEmpty() && cleaned != DEFAULT_PLACEHOLDER_KEY
+        }
 
         fun parsePlantNetResponse(jsonText: String): PlantNetIdentifyResponse {
             val root = JSONObject(jsonText)

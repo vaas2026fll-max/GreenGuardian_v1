@@ -70,6 +70,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.ai.ExtractedFrame
 import com.example.ai.FrameAnalysisResult
+import com.example.ai.PlantNetApiClient
 import com.example.ai.RecordedTelemetrySample
 import com.example.data.model.CoordSource
 import com.example.data.model.DetectionStatus
@@ -301,6 +302,34 @@ fun ScanFootageScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isPlantNetConfigured = remember { PlantNetApiClient.isKeyConfigured() }
+                        Surface(
+                            color = if (isPlantNetConfigured) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                InvasiveRedContainer
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("plantnet_key_status_badge")
+                        ) {
+                            Text(
+                                text = if (isPlantNetConfigured) "Pl@ntNet API: Ready" else "Pl@ntNet API: Key Missing",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isPlantNetConfigured) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    OnInvasiveRedContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                     Text(

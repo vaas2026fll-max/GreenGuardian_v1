@@ -78,6 +78,7 @@ import com.example.data.model.InvasiveDetection
 import com.example.ui.components.FieldVideoLibrarySection
 import com.example.ui.components.InAppRoverRecorderDialog
 import com.example.ui.components.VideoClipPreviewOverlay
+import com.example.ui.components.VideoScanReviewOverlay
 import com.example.ui.theme.InvasiveRed
 import com.example.ui.theme.InvasiveRedContainer
 import com.example.ui.theme.OnInvasiveRedContainer
@@ -143,8 +144,9 @@ fun ScanFootageScreen(
     var inspectedDetection by remember { mutableStateOf<InvasiveDetection?>(null) }
     var showInAppCamera by remember { mutableStateOf(false) }
     var previewedSavedVideo by remember { mutableStateOf<SavedFieldVideo?>(null) }
+    var reviewedSavedVideo by remember { mutableStateOf<SavedFieldVideo?>(null) }
     var savedVideos by remember { mutableStateOf<List<SavedFieldVideo>>(emptyList()) }
-    var selectedVideoNames by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedVideoName by remember { mutableStateOf<String?>(null) }
     var videoLibraryVersion by remember { mutableIntStateOf(0) }
     var liveCstTime by remember { mutableStateOf(TimeUtils.formatCstClock()) }
 
@@ -155,8 +157,15 @@ fun ScanFootageScreen(
             VideoCaptureConfig.listSavedFieldVideos(context)
         }
         savedVideos = loaded
-        val existingNames = loaded.map { it.file.name }.toSet()
-        selectedVideoNames = selectedVideoNames.intersect(existingNames)
+        if (selectedVideoName != null && loaded.none { it.file.name == selectedVideoName && !it.isScanned }) {
+            selectedVideoName = null
+        }
+    }
+
+    LaunchedEffect(scanState) {
+        if (scanState is ScanUiState.Completed) {
+            videoLibraryVersion++
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -195,7 +204,7 @@ fun ScanFootageScreen(
                 longitude = clipLng,
                 qualityLabel = "1080p FHD"
             )
-            selectedVideoNames = selectedVideoNames + file.name
+            selectedVideoName = file.name
             videoLibraryVersion++
         } else if (file != null) {
             VideoCaptureConfig.deleteSavedVideo(file)
@@ -295,7 +304,7 @@ fun ScanFootageScreen(
                         }
                     }
                     Text(
-                        text = "Record HD field videos below, preview them with their GPS location and timestamp, and check which videos to scan for invasive plants.",
+                        text = "Record HD field videos below, preview them with their GPS location and timestamp, and check a video to scan for invasive plants.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -385,31 +394,36 @@ fun ScanFootageScreen(
             item {
                 FieldVideoLibrarySection(
                     savedVideos = savedVideos,
-                    selectedVideoNames = selectedVideoNames,
+                    selectedVideoName = selectedVideoName,
                     isScanning = isScanning,
                     onToggleSelection = { fileName ->
-                        selectedVideoNames = if (fileName in selectedVideoNames) {
-                            selectedVideoNames - fileName
-                        } else {
-                            selectedVideoNames + fileName
-                        }
-                    },
-                    onSelectAll = {
-                        selectedVideoNames = savedVideos.map { it.file.name }.toSet()
+                        selectedVideoName = if (selectedVideoName == fileName) null else fileName
                     },
                     onClearSelection = {
-                        selectedVideoNames = emptySet()
+                        selectedVideoName = null
                     },
                     onPlayVideo = { clip -> previewedSavedVideo = clip },
+                    onReviewVideo = { clip ->
+                        if (clip.scanRecord != null) {
+                            reviewedSavedVideo = clip
+                        }
+                    },
                     onDeleteVideo = { clip ->
                         VideoCaptureConfig.deleteSavedVideo(clip.file)
-                        selectedVideoNames = selectedVideoNames - clip.file.name
+                        if (selectedVideoName == clip.file.name) {
+                            selectedVideoName = null
+                        }
+                        if (reviewedSavedVideo?.file?.name == clip.file.name) {
+                            reviewedSavedVideo = null
+                        }
                         videoLibraryVersion++
                     },
-                    onScanSelectedVideos = {
-                        val chosen = savedVideos.filter { it.file.name in selectedVideoNames }
-                        if (chosen.isNotEmpty()) {
-                            onScanVideos(chosen, frameCount, selectedRoute)
+                    onScanSelectedVideo = {
+                        val chosen = savedVideos.firstOrNull {
+                            it.file.name == selectedVideoName && !it.isScanned
+                        }
+                        if (chosen != null) {
+                            onScanVideos(listOf(chosen), frameCount, selectedRoute)
                         }
                     }
                 )
@@ -752,13 +766,40 @@ fun ScanFootageScreen(
             latitude = clip.latitude,
             longitude = clip.longitude,
             recordedAtEpochMs = clip.createdAtEpochMs,
+            scanRecord = clip.scanRecord,
             onScanVideo = {
                 previewedSavedVideo = null
                 onScanVideo(clip.uri, frameCount, selectedRoute, clip.createdAtEpochMs, clipTelemetry)
             },
+            onReviewResults = if (clip.scanRecord != null) {
+                {
+                    previewedSavedVideo = null
+                    reviewedSavedVideo = clip
+                }
+            } else {
+                null
+            },
             onRetake = null,
             onKeepAndClose = { previewedSavedVideo = null }
         )
+    }
+
+    reviewedSavedVideo?.let { clip ->
+        val record = clip.scanRecord
+        if (record != null) {
+            BackHandler {
+                reviewedSavedVideo = null
+            }
+            VideoScanReviewOverlay(
+                clip = clip,
+                scanRecord = record,
+                onWatchVideo = {
+                    reviewedSavedVideo = null
+                    previewedSavedVideo = clip
+                },
+                onClose = { reviewedSavedVideo = null }
+            )
+        }
     }
 }
 

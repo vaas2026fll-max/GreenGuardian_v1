@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.util.VideoCaptureConfig
+import com.example.util.VideoScanRecord
 
 @Composable
 fun VideoClipPreviewOverlay(
@@ -61,7 +62,9 @@ fun VideoClipPreviewOverlay(
     latitude: Double? = null,
     longitude: Double? = null,
     recordedAtEpochMs: Long = System.currentTimeMillis(),
+    scanRecord: VideoScanRecord? = null,
     onScanVideo: () -> Unit,
+    onReviewResults: (() -> Unit)? = null,
     onRetake: (() -> Unit)? = null,
     onKeepAndClose: () -> Unit
 ) {
@@ -252,20 +255,41 @@ fun VideoClipPreviewOverlay(
                 }
             }
 
-            Button(
-                onClick = {
-                    runCatching { videoViewRef?.pause() }
-                    onScanVideo()
-                },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("scan_recorded_video_button")
-            ) {
-                Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan Video for Invasive Plants", fontWeight = FontWeight.SemiBold)
+            if (scanRecord != null && onReviewResults != null) {
+                Button(
+                    onClick = {
+                        runCatching { videoViewRef?.pause() }
+                        onReviewResults()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("review_scanned_video_button")
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Review Scan Results (${scanRecord.frames.size} Frames)",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                Button(
+                    onClick = {
+                        runCatching { videoViewRef?.pause() }
+                        onScanVideo()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("scan_recorded_video_button")
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Scan Video for Invasive Plants", fontWeight = FontWeight.SemiBold)
+                }
             }
 
             Row(

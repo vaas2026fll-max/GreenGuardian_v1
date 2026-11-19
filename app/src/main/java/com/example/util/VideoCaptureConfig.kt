@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
+import com.example.ai.FrameAnalysisResult
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -34,6 +36,12 @@ enum class VideoQualityPreset(
     }
 }
 
+data class VideoScanRecord(
+    val scannedAtEpochMs: Long,
+    val invasiveCount: Int,
+    val frames: List<FrameAnalysisResult>
+)
+
 data class SavedFieldVideo(
     val file: File,
     val uri: Uri,
@@ -43,8 +51,12 @@ data class SavedFieldVideo(
     val qualityLabel: String,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val thumbnailFile: File? = null
-)
+    val thumbnailFile: File? = null,
+    val scanRecord: VideoScanRecord? = null
+) {
+    val isScanned: Boolean
+        get() = scanRecord != null
+}
 
 object VideoCaptureConfig {
     /** Strictly less than 1 minute (59 seconds max). */
@@ -54,6 +66,7 @@ object VideoCaptureConfig {
     const val VIDEO_FILE_EXTENSION: String = ".mp4"
     private const val META_SUFFIX: String = ".meta.json"
     private const val THUMB_SUFFIX: String = ".thumb.jpg"
+    private const val SCAN_SUFFIX: String = ".scan.json"
     private const val MAX_RETAINED_VIDEOS = 20
 
     fun clampElapsedMs(elapsedMs: Long, maxMs: Long = MAX_CLIP_DURATION_MS): Long {
@@ -128,11 +141,24 @@ object VideoCaptureConfig {
         return file to uri
     }
 
+    fun resolveVideoFileFromUri(context: Context, videoUri: Uri): File? {
+        if (videoUri.scheme == "file") {
+            val path = videoUri.path ?: return null
+            return File(path).takeIf { it.exists() }
+        }
+        val lastSegment = videoUri.lastPathSegment ?: return null
+        val candidate = File(recordingsDir(context), lastSegment)
+        return candidate.takeIf { it.exists() }
+    }
+
     fun metadataFileFor(videoFile: File): File =
         File(videoFile.parentFile, "${videoFile.name}$META_SUFFIX")
 
     fun thumbnailFileFor(videoFile: File): File =
         File(videoFile.parentFile, "${videoFile.name}$THUMB_SUFFIX")
+
+    fun scanResultFileFor(videoFile: File): File =
+        File(videoFile.parentFile, "${videoFile.name}$SCAN_SUFFIX")
 
     fun saveVideoMetadata(
         videoFile: File,
@@ -152,10 +178,88 @@ object VideoCaptureConfig {
         }
     }
 
+    fun saveVideoScanRecord(videoFile: File, record: VideoScanRecord) {
+        runCatching {
+            val framesArr = JSONArray()
+            record.frames.forEach { f ->
+                framesArr.put(
+                    JSONObject().apply {
+                        put("frameIndex", f.frameIndex)
+                        put("timestampMs", f.timestampMs)
+                        put("capturedAtEpochMs", f.capturedAtEpochMs)
+                        put("localThumbnailPath", f.localThumbnailPath)
+                        put("hasInvasivePlant", f.hasInvasivePlant)
+                        put("speciesName", f.speciesName)
+                        put("confidencePercent", f.confidencePercent)
+                        put("severity", f.severity)
+                        put("cornerCoordsFound", f.cornerCoordsFound)
+                        put("rawCornerCoordsText", f.rawCornerCoordsText)
+                        if (f.latitude != null) put("latitude", f.latitude)
+                        if (f.longitude != null) put("longitude", f.longitude)
+                        put("visualNotes", f.visualNotes)
+                        put("eradicationAdvice", f.eradicationAdvice)
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("scannedAtEpochMs", record.scannedAtEpochMs)
+                put("invasiveCount", record.invasiveCount)
+                put("frames", framesArr)
+            }
+            scanResultFileFor(videoFile).writeText(root.toString())
+        }
+    }
+
+    fun loadVideoScanRecord(videoFile: File): VideoScanRecord? {
+        val scanFile = scanResultFileFor(videoFile)
+        if (!scanFile.exists()) return null
+        return runCatching {
+            val root = JSONObject(scanFile.readText())
+            val scannedAt = root.optLong("scannedAtEpochMs", scanFile.lastModified())
+            val invasiveCount = root.optInt("invasiveCount", 0)
+            val framesJson = root.optJSONArray("frames") ?: JSONArray()
+            val frames = buildList {
+                for (i in 0 until framesJson.length()) {
+                    val obj = framesJson.optJSONObject(i) ?: continue
+                    add(
+                        FrameAnalysisResult(
+                            frameIndex = obj.optInt("frameIndex", i),
+                            timestampMs = obj.optLong("timestampMs", 0L),
+                            capturedAtEpochMs = obj.optLong("capturedAtEpochMs", scannedAt),
+                            localThumbnailPath = obj.optString("localThumbnailPath", ""),
+                            hasInvasivePlant = obj.optBoolean("hasInvasivePlant", false),
+                            speciesName = obj.optString("speciesName", "None"),
+                            confidencePercent = obj.optInt("confidencePercent", 0),
+                            severity = obj.optString("severity", "Low"),
+                            cornerCoordsFound = obj.optBoolean("cornerCoordsFound", false),
+                            rawCornerCoordsText = obj.optString("rawCornerCoordsText", ""),
+                            latitude = if (obj.has("latitude")) obj.optDouble("latitude") else null,
+                            longitude = if (obj.has("longitude")) obj.optDouble("longitude") else null,
+                            visualNotes = obj.optString("visualNotes", ""),
+                            eradicationAdvice = obj.optString("eradicationAdvice", "")
+                        )
+                    )
+                }
+            }
+            VideoScanRecord(
+                scannedAtEpochMs = scannedAt,
+                invasiveCount = invasiveCount,
+                frames = frames
+            )
+        }.getOrNull()
+    }
+
     fun deleteSavedVideo(videoFile: File) {
+        val existingScan = loadVideoScanRecord(videoFile)
+        existingScan?.frames?.forEach { frame ->
+            if (frame.localThumbnailPath.isNotBlank()) {
+                runCatching { File(frame.localThumbnailPath).delete() }
+            }
+        }
         runCatching { videoFile.delete() }
         runCatching { metadataFileFor(videoFile).delete() }
         runCatching { thumbnailFileFor(videoFile).delete() }
+        runCatching { scanResultFileFor(videoFile).delete() }
     }
 
     fun listSavedFieldVideos(context: Context): List<SavedFieldVideo> {
@@ -173,6 +277,7 @@ object VideoCaptureConfig {
         return files.take(MAX_RETAINED_VIDEOS).map { file ->
             val durationMs = readVideoDurationMs(file)
             val meta = readVideoMetadata(file)
+            val scanRecord = loadVideoScanRecord(file)
             val defaultQuality = when {
                 file.name.contains("1080p") -> "1080p FHD"
                 file.name.contains("720p") -> "720p HD"
@@ -188,7 +293,8 @@ object VideoCaptureConfig {
                 qualityLabel = meta?.qualityLabel?.ifBlank { defaultQuality } ?: defaultQuality,
                 latitude = meta?.latitude,
                 longitude = meta?.longitude,
-                thumbnailFile = thumb
+                thumbnailFile = thumb,
+                scanRecord = scanRecord
             )
         }
     }

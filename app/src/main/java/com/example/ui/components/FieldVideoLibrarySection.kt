@@ -19,17 +19,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,18 +63,18 @@ import com.example.util.VideoCaptureConfig
 @Composable
 fun FieldVideoLibrarySection(
     savedVideos: List<SavedFieldVideo>,
-    selectedVideoNames: Set<String>,
+    selectedVideoName: String?,
     isScanning: Boolean,
     onToggleSelection: (String) -> Unit,
-    onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onPlayVideo: (SavedFieldVideo) -> Unit,
+    onReviewVideo: (SavedFieldVideo) -> Unit,
     onDeleteVideo: (SavedFieldVideo) -> Unit,
-    onScanSelectedVideos: () -> Unit,
+    onScanSelectedVideo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val selectedCount = savedVideos.count { it.file.name in selectedVideoNames }
-    val allSelected = savedVideos.isNotEmpty() && selectedCount == savedVideos.size
+    val hasSelection = selectedVideoName != null &&
+        savedVideos.any { it.file.name == selectedVideoName && !it.isScanned }
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -108,13 +111,13 @@ fun FieldVideoLibrarySection(
                     )
                 }
 
-                if (savedVideos.isNotEmpty()) {
+                if (hasSelection) {
                     TextButton(
-                        onClick = { if (allSelected) onClearSelection() else onSelectAll() },
+                        onClick = onClearSelection,
                         enabled = !isScanning,
-                        modifier = Modifier.testTag("toggle_select_all_videos_button")
+                        modifier = Modifier.testTag("clear_video_selection_button")
                     ) {
-                        Text(if (allSelected) "Clear All" else "Select All")
+                        Text("Clear")
                     }
                 }
             }
@@ -153,7 +156,7 @@ fun FieldVideoLibrarySection(
                 }
             } else {
                 Text(
-                    text = "Tap any video to watch it, or check the boxes next to the video(s) you want to scan for invasive plants.",
+                    text = "Tap any video to watch it, check 1 unscanned video to scan it, or tap Review on scanned videos to view saved frames.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -162,18 +165,21 @@ fun FieldVideoLibrarySection(
                     savedVideos.forEach { clip ->
                         SelectableFieldVideoRow(
                             clip = clip,
-                            isSelected = clip.file.name in selectedVideoNames,
+                            isSelected = !clip.isScanned && clip.file.name == selectedVideoName,
                             enabled = !isScanning,
-                            onToggleSelected = { onToggleSelection(clip.file.name) },
+                            onToggleSelected = {
+                                if (!clip.isScanned) onToggleSelection(clip.file.name)
+                            },
                             onPlay = { onPlayVideo(clip) },
+                            onReview = { onReviewVideo(clip) },
                             onDelete = { onDeleteVideo(clip) }
                         )
                     }
                 }
 
                 Button(
-                    onClick = onScanSelectedVideos,
-                    enabled = selectedCount > 0 && !isScanning,
+                    onClick = onScanSelectedVideo,
+                    enabled = hasSelection && !isScanning,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -187,8 +193,8 @@ fun FieldVideoLibrarySection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (selectedCount > 0) {
-                            "${stringResource(R.string.scan_selected_videos_cta)} ($selectedCount)"
+                        text = if (hasSelection) {
+                            stringResource(R.string.scan_selected_videos_cta)
                         } else {
                             "Check a Video to Scan"
                         },
@@ -207,6 +213,7 @@ private fun SelectableFieldVideoRow(
     enabled: Boolean,
     onToggleSelected: () -> Unit,
     onPlay: () -> Unit,
+    onReview: () -> Unit,
     onDelete: () -> Unit
 ) {
     val durationSec = (clip.durationMs / 1000L).toInt().coerceAtLeast(1)
@@ -216,6 +223,7 @@ private fun SelectableFieldVideoRow(
     val dateTimeStamp = remember(clip.createdAtEpochMs) {
         VideoCaptureConfig.formatVideoTimestamp(clip.createdAtEpochMs)
     }
+    val scanRecord = clip.scanRecord
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -243,7 +251,7 @@ private fun SelectableFieldVideoRow(
             Checkbox(
                 checked = isSelected,
                 onCheckedChange = { onToggleSelected() },
-                enabled = enabled,
+                enabled = enabled && !clip.isScanned,
                 modifier = Modifier
                     .size(48.dp)
                     .testTag("video_checkbox_${clip.file.name}")
@@ -312,6 +320,41 @@ private fun SelectableFieldVideoRow(
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+
+                    // Top-right SCANNED badge if this video has already been scanned
+                    if (scanRecord != null) {
+                        Surface(
+                            color = if (scanRecord.invasiveCount > 0) Color(0xDDC62828) else Color(0xDD15803D),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .testTag("video_scanned_badge_${clip.file.name}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (scanRecord.invasiveCount > 0) {
+                                        "SCANNED • ${scanRecord.invasiveCount}"
+                                    } else {
+                                        "SCANNED"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 
@@ -396,8 +439,27 @@ private fun SelectableFieldVideoRow(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (scanRecord != null) {
+                            FilledTonalButton(
+                                onClick = onReview,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("review_video_button_${clip.file.name}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.RateReview,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Review", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = onPlay,
                             shape = RoundedCornerShape(10.dp),

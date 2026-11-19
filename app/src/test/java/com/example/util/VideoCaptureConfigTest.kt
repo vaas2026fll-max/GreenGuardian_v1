@@ -1,10 +1,17 @@
 package com.example.util
 
+import com.example.ai.FrameAnalysisResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
 class VideoCaptureConfigTest {
 
     @Test
@@ -62,5 +69,56 @@ class VideoCaptureConfigTest {
             "17/11/2026-time:08:05",
             VideoCaptureConfig.formatVideoTimestamp(cal.timeInMillis, utc)
         )
+    }
+
+    @Test
+    fun videoScanRecord_persistsFramesAndCleansUpOnDelete() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "gg_scan_test_${System.nanoTime()}").apply { mkdirs() }
+        val videoFile = File(tempDir, "field_video_1080p_12345.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val frameThumb = File(tempDir, "frame_0.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        try {
+            assertNull(VideoCaptureConfig.loadVideoScanRecord(videoFile))
+
+            val record = VideoScanRecord(
+                scannedAtEpochMs = 1_700_000_000_000L,
+                invasiveCount = 1,
+                frames = listOf(
+                    FrameAnalysisResult(
+                        frameIndex = 0,
+                        timestampMs = 1500L,
+                        capturedAtEpochMs = 1_700_000_001_500L,
+                        localThumbnailPath = frameThumb.absolutePath,
+                        hasInvasivePlant = true,
+                        speciesName = "Canada Thistle (Cirsium arvense)",
+                        confidencePercent = 88,
+                        severity = "High",
+                        cornerCoordsFound = false,
+                        rawCornerCoordsText = "",
+                        latitude = 37.4220,
+                        longitude = -122.0841,
+                        visualNotes = "Pl@ntNet ID: Canada Thistle",
+                        eradicationAdvice = "Cut before seed set."
+                    )
+                )
+            )
+
+            VideoCaptureConfig.saveVideoScanRecord(videoFile, record)
+
+            val loaded = VideoCaptureConfig.loadVideoScanRecord(videoFile)
+            assertNotNull(loaded)
+            assertEquals(1, loaded!!.invasiveCount)
+            assertEquals(1, loaded.frames.size)
+            assertEquals("Canada Thistle (Cirsium arvense)", loaded.frames.first().speciesName)
+            assertEquals(frameThumb.absolutePath, loaded.frames.first().localThumbnailPath)
+            assertTrue(loaded.frames.first().hasInvasivePlant)
+
+            VideoCaptureConfig.deleteSavedVideo(videoFile)
+            assertFalse(videoFile.exists())
+            assertFalse(VideoCaptureConfig.scanResultFileFor(videoFile).exists())
+            assertFalse(frameThumb.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

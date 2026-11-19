@@ -10,7 +10,7 @@
     <string name="rover_return_home_action">Return Home</string>
     <string name="record_hd_video_cta">Record HD Video (&lt; 1 min)</string>
     <string name="recent_field_videos_title">Field Videos</string>
-    <string name="scan_selected_videos_cta">Scan Selected Videos</string>
+    <string name="scan_selected_videos_cta">Scan Selected Video</string>
     <string name="empty_field_videos_title">No Field Videos Yet</string>
-    <string name="empty_field_videos_subtitle">Record a field video above. Your videos will appear here so you can watch them, inspect their location and timestamp, and check which ones to scan for invasive plants.</string>
+    <string name="empty_field_videos_subtitle">Record a field video above. Your videos will appear here so you can watch them, inspect their location and timestamp, and check 1 video at a time to scan for invasive plants.</string>
 </resources>

@@ -19,6 +19,8 @@ import com.example.telemetry.RoverTelemetryManager
 import com.example.telemetry.RoverTelemetryState
 import com.example.util.GeoUtils
 import com.example.util.SavedFieldVideo
+import com.example.util.VideoCaptureConfig
+import com.example.util.VideoScanRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 sealed interface DataUiState<out T> {
@@ -563,6 +566,26 @@ class GreenGuardianViewModel(
         recordedTelemetry: List<RecordedTelemetrySample> = emptyList()
     ) {
         viewModelScope.launch {
+            val sourceVideoFile = VideoCaptureConfig.resolveVideoFileFromUri(appContext, videoUri)
+            val existingRecord = sourceVideoFile?.let { VideoCaptureConfig.loadVideoScanRecord(it) }
+            if (existingRecord != null) {
+                val restoredFrames = existingRecord.frames.map { f ->
+                    ExtractedFrame(
+                        frameIndex = f.frameIndex,
+                        timestampMs = f.timestampMs,
+                        capturedAtEpochMs = f.capturedAtEpochMs,
+                        localThumbnailPath = f.localThumbnailPath
+                    )
+                }
+                _scanState.value = ScanUiState.Completed(
+                    extractedFrames = restoredFrames,
+                    results = existingRecord.frames,
+                    invasiveSavedCount = existingRecord.invasiveCount
+                )
+                _actionMessage.value = "This video has already been scanned. Showing saved scan results."
+                return@launch
+            }
+
             _scanState.value = ScanUiState.ExtractingFrames("Separating rover video into frames...")
             try {
                 val (durationMs, extracted) = frameAnalyzer.extractFramesFromVideo(
@@ -581,7 +604,8 @@ class GreenGuardianViewModel(
                     extracted = extracted,
                     totalDurationMs = durationMs,
                     associatedRoute = associatedRoute,
-                    recordedTelemetry = recordedTelemetry
+                    recordedTelemetry = recordedTelemetry,
+                    sourceVideoFile = sourceVideoFile
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Video frame scan timed out", e)
@@ -781,7 +805,8 @@ class GreenGuardianViewModel(
         extracted: List<ExtractedFrame>,
         totalDurationMs: Long,
         associatedRoute: FieldRoute?,
-        recordedTelemetry: List<RecordedTelemetrySample> = emptyList()
+        recordedTelemetry: List<RecordedTelemetrySample> = emptyList(),
+        sourceVideoFile: File? = null
     ) {
         val results = mutableListOf<FrameAnalysisResult>()
         val scanSessionId = "scan_${UUID.randomUUID().toString().replace("-", "").take(12)}"
@@ -818,6 +843,17 @@ class GreenGuardianViewModel(
                         Log.e(TAG, "Failed saving detection to local database", err)
                     }
             }
+        }
+
+        if (sourceVideoFile != null) {
+            VideoCaptureConfig.saveVideoScanRecord(
+                videoFile = sourceVideoFile,
+                record = VideoScanRecord(
+                    scannedAtEpochMs = System.currentTimeMillis(),
+                    invasiveCount = savedCount,
+                    frames = results.toList()
+                )
+            )
         }
 
         if (firstSavedId != null) {

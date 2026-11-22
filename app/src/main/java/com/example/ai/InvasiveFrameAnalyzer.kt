@@ -122,6 +122,84 @@ data class FrameAnalysisResult(
             localThumbnailPath = localThumbnailPath
         )
     }
+
+    fun withResolvedCoordinates(
+        route: FieldRoute?,
+        totalDurationMs: Long,
+        fallbackLat: Double?,
+        fallbackLng: Double?,
+        recordedTelemetry: List<RecordedTelemetrySample> = emptyList()
+    ): FrameAnalysisResult {
+        val hasValidOwnCoords = latitude != null &&
+            longitude != null &&
+            latitude in -90.0..90.0 &&
+            longitude in -180.0..180.0 &&
+            !(latitude == 0.0 && longitude == 0.0)
+        if (hasValidOwnCoords) return this
+
+        val telemetryPoint = resolveTelemetryAtTimestamp(recordedTelemetry, timestampMs)
+        if (telemetryPoint != null) {
+            return copy(
+                latitude = telemetryPoint.first,
+                longitude = telemetryPoint.second
+            )
+        }
+
+        if (route != null && route.waypoints.isNotEmpty()) {
+            val fraction = if (totalDurationMs > 0L) {
+                timestampMs.toDouble() / totalDurationMs.toDouble()
+            } else {
+                0.5
+            }
+            val interpolated = GeoUtils.interpolateAlongRoute(route.waypoints, fraction)
+            if (interpolated != null) {
+                return copy(
+                    latitude = interpolated.lat,
+                    longitude = interpolated.lng
+                )
+            }
+        }
+
+        if (fallbackLat != null && fallbackLng != null) {
+            return copy(
+                latitude = fallbackLat,
+                longitude = fallbackLng
+            )
+        }
+        return this
+    }
+
+    private companion object {
+        fun resolveTelemetryAtTimestamp(
+            samples: List<RecordedTelemetrySample>,
+            timestampMs: Long
+        ): Pair<Double, Double>? {
+            if (samples.isEmpty()) return null
+            if (samples.size == 1) return samples.first().latitude to samples.first().longitude
+
+            val sorted = samples.sortedBy { it.elapsedMs }
+            if (timestampMs <= sorted.first().elapsedMs) {
+                return sorted.first().latitude to sorted.first().longitude
+            }
+            if (timestampMs >= sorted.last().elapsedMs) {
+                return sorted.last().latitude to sorted.last().longitude
+            }
+
+            for (i in 0 until sorted.lastIndex) {
+                val a = sorted[i]
+                val b = sorted[i + 1]
+                if (timestampMs in a.elapsedMs..b.elapsedMs) {
+                    val span = (b.elapsedMs - a.elapsedMs).coerceAtLeast(1L)
+                    val fraction = (timestampMs - a.elapsedMs).toDouble() / span.toDouble()
+                    val lat = a.latitude + (b.latitude - a.latitude) * fraction
+                    val lng = a.longitude + (b.longitude - a.longitude) * fraction
+                    return lat to lng
+                }
+            }
+            val nearest = sorted.minByOrNull { abs(it.elapsedMs - timestampMs) } ?: return null
+            return nearest.latitude to nearest.longitude
+        }
+    }
 }
 
 class InvasiveFrameAnalyzer(
@@ -140,7 +218,7 @@ class InvasiveFrameAnalyzer(
             val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val durationMs = durationStr?.toLongOrNull()?.coerceAtLeast(1000L) ?: 10_000L
 
-            val count = maxFrames.coerceIn(1, 16)
+            val count = maxFrames.coerceIn(1, MAX_EXTRACTED_FRAMES)
             val stepMs = if (count > 1) durationMs / count else durationMs / 2
             val thumbDir = File(context.filesDir, "thumbnails").apply { mkdirs() }
             val sessionTag = UUID.randomUUID().toString().take(8)
@@ -334,6 +412,7 @@ class InvasiveFrameAnalyzer(
         /** Pl@ntNet recommends >= 800px (and downsizes at 1280px) with ~90% JPEG quality for best accuracy. */
         const val TARGET_IMAGE_MAX_DIM = 1280
         const val JPEG_QUALITY = 92
+        const val MAX_EXTRACTED_FRAMES = 30
         private const val BLUR_PROBE_OFFSET_MS = 200L
 
         /**

@@ -188,4 +188,43 @@ class PlantNetAnalyzerTest {
         val sharpScore = InvasiveFrameAnalyzer.computeSharpnessScore(sharp)
         assertTrue("Expected sharp image ($sharpScore) > flat image ($flatScore)", sharpScore > flatScore + 100.0)
     }
+
+    @Test
+    fun frameAnalysisResult_resolvesAndInterpolatesCoordinatesFromTelemetrySamples() {
+        val clearFrame = PlantNetApiClient.toFrameAnalysisResult(
+            sampleFrame.copy(timestampMs = 3000L),
+            null
+        )
+        assertNull(clearFrame.latitude)
+        assertNull(clearFrame.longitude)
+
+        val telemetry = listOf(
+            RecordedTelemetrySample(elapsedMs = 2000L, latitude = 37.4200, longitude = -122.0800),
+            RecordedTelemetrySample(elapsedMs = 4000L, latitude = 37.4220, longitude = -122.0840)
+        )
+        val resolved = clearFrame.withResolvedCoordinates(
+            route = null,
+            totalDurationMs = 10_000L,
+            fallbackLat = 37.0,
+            fallbackLng = -122.0,
+            recordedTelemetry = telemetry
+        )
+        assertEquals(37.4210, resolved.latitude!!, 1e-5)
+        assertEquals(-122.0820, resolved.longitude!!, 1e-5)
+
+        val fallbackResolved = clearFrame.withResolvedCoordinates(
+            route = null,
+            totalDurationMs = 10_000L,
+            fallbackLat = 37.5000,
+            fallbackLng = -122.1000,
+            recordedTelemetry = emptyList()
+        )
+        assertEquals(37.5000, fallbackResolved.latitude!!, 1e-5)
+        assertEquals(-122.1000, fallbackResolved.longitude!!, 1e-5)
+    }
+
+    @Test
+    fun maxExtractedFrames_supportsThirtyFramesSplit() {
+        assertEquals(30, InvasiveFrameAnalyzer.MAX_EXTRACTED_FRAMES)
+    }
 }

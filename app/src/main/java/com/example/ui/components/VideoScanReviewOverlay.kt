@@ -32,6 +32,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -278,7 +279,11 @@ fun VideoScanReviewOverlay(
                 }
 
                 items(scanRecord.frames, key = { "review_frame_${it.frameIndex}_${it.timestampMs}" }) { frame ->
-                    ReviewedFrameCard(frame = frame)
+                    ReviewedFrameCard(
+                        frame = frame,
+                        fallbackLat = clip.latitude,
+                        fallbackLng = clip.longitude
+                    )
                 }
 
                 item { Spacer(modifier = Modifier.height(16.dp)) }
@@ -288,10 +293,24 @@ fun VideoScanReviewOverlay(
 }
 
 @Composable
-private fun ReviewedFrameCard(frame: FrameAnalysisResult) {
+private fun ReviewedFrameCard(
+    frame: FrameAnalysisResult,
+    fallbackLat: Double? = null,
+    fallbackLng: Double? = null
+) {
+    val context = LocalContext.current
     val thumbFile = remember(frame.localThumbnailPath) {
         if (frame.localThumbnailPath.isBlank()) null
         else File(frame.localThumbnailPath).takeIf { it.exists() }
+    }
+    val frameLat = frame.latitude ?: fallbackLat
+    val frameLng = frame.longitude ?: fallbackLng
+    val frameCoordsLabel = remember(frameLat, frameLng) {
+        if (frameLat != null && frameLng != null) {
+            String.format(Locale.US, "%.5f, %.5f", frameLat, frameLng)
+        } else {
+            "GPS unavailable"
+        }
     }
 
     Card(
@@ -355,30 +374,98 @@ private fun ReviewedFrameCard(frame: FrameAnalysisResult) {
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
+
+                // GPS coordinates badge overlaid directly on each scanned frame
+                Surface(
+                    color = Color(0xCC060E09),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .testTag("reviewed_frame_coords_${frame.frameIndex}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GpsFixed,
+                            contentDescription = "Frame GPS coordinates",
+                            tint = if (frameLat != null && frameLng != null) Color(0xFF86EFAC) else Color(0xFFFCD34D),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = frameCoordsLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
             }
 
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (frame.hasInvasivePlant) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = if (frame.hasInvasivePlant) InvasiveRed else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = if (frame.hasInvasivePlant) {
-                        "${frame.speciesName} • ${frame.severity} Severity"
-                    } else if (frame.speciesName.isNotBlank() && frame.speciesName != "None") {
-                        "${frame.speciesName} (Non-Invasive)"
-                    } else {
-                        "No invasive species detected"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (frame.hasInvasivePlant) InvasiveRed else MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (frame.hasInvasivePlant) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = if (frame.hasInvasivePlant) InvasiveRed else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (frame.hasInvasivePlant) {
+                                "${frame.speciesName} • ${frame.severity} Severity"
+                            } else if (frame.speciesName.isNotBlank() && frame.speciesName != "None") {
+                                "${frame.speciesName} (Non-Invasive)"
+                            } else {
+                                "No invasive species detected"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (frame.hasInvasivePlant) InvasiveRed else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Location: $frameCoordsLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                if (frameLat != null && frameLng != null) {
+                    IconButton(
+                        onClick = {
+                            GoogleMapsHelper.openLocationInGoogleMaps(
+                                context = context,
+                                latitude = frameLat,
+                                longitude = frameLng,
+                                label = "Frame #${frame.frameIndex + 1} (${frame.speciesName})"
+                            )
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("reviewed_frame_maps_button_${frame.frameIndex}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Map,
+                            contentDescription = "Open frame location in Google Maps",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
 
             if (frame.visualNotes.isNotBlank()) {

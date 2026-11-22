@@ -431,14 +431,20 @@ fun ScanFootageScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf(4, 6, 10, 15)) { count ->
+                            items(listOf(4, 6, 10, 15, 30)) { count ->
                                 FilterChip(
                                     selected = frameCount == count,
                                     onClick = { frameCount = count },
-                                    label = { Text("$count Frames") }
+                                    label = { Text("$count Frames") },
+                                    modifier = Modifier.testTag("frame_count_chip_$count")
                                 )
                             }
                         }
+                        Text(
+                            text = "Splits your video evenly into $frameCount frames and tags each frame with GPS coordinates.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         Button(
                             onClick = { showInAppCamera = true },
@@ -1014,6 +1020,24 @@ private fun AnalyzedFrameCard(result: FrameAnalysisResult) {
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
+
+                if (result.latitude != null && result.longitude != null) {
+                    Surface(
+                        color = Color(0xBB060E09),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(4.dp)
+                    ) {
+                        Text(
+                            text = GeoUtils.formatCoords(result.latitude, result.longitude),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFF86EFAC),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
 
             Column(
@@ -1047,10 +1071,11 @@ private fun AnalyzedFrameCard(result: FrameAnalysisResult) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (result.cornerCoordsFound && result.latitude != null && result.longitude != null) {
+                if (result.latitude != null && result.longitude != null) {
                     Text(
-                        text = "Corner GPS: ${GeoUtils.formatCoords(result.latitude, result.longitude)}",
+                        text = "Frame GPS: ${GeoUtils.formatCoords(result.latitude, result.longitude)}",
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.primary
                     )
                 } else if (result.hasInvasivePlant) {

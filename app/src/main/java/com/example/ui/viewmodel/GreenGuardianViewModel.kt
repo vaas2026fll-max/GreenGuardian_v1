@@ -721,15 +721,22 @@ class GreenGuardianViewModel(
                         extractedFrames = allFrames,
                         completedResults = results.toList()
                     )
-                    val analysis = frameAnalyzer.analyzeFrame(tagged.frame)
+                    val rawAnalysis = frameAnalyzer.analyzeFrame(tagged.frame)
+                    val telemetry = if (tagged.clipLat != null && tagged.clipLng != null) {
+                        listOf(RecordedTelemetrySample(0L, tagged.clipLat, tagged.clipLng))
+                    } else {
+                        emptyList()
+                    }
+                    val analysis = rawAnalysis.withResolvedCoordinates(
+                        route = associatedRoute,
+                        totalDurationMs = tagged.durationMs,
+                        fallbackLat = tagged.clipLat ?: associatedRoute?.centerLat ?: _userLocation.value.takeIf { it.hasFix }?.latitude,
+                        fallbackLng = tagged.clipLng ?: associatedRoute?.centerLng ?: _userLocation.value.takeIf { it.hasFix }?.longitude,
+                        recordedTelemetry = telemetry
+                    )
                     results.add(analysis)
 
                     if (analysis.hasInvasivePlant) {
-                        val telemetry = if (tagged.clipLat != null && tagged.clipLng != null) {
-                            listOf(RecordedTelemetrySample(0L, tagged.clipLat, tagged.clipLng))
-                        } else {
-                            emptyList()
-                        }
                         val detection = analysis.toDetection(
                             route = associatedRoute,
                             totalDurationMs = tagged.durationMs,
@@ -830,6 +837,13 @@ class GreenGuardianViewModel(
         var savedCount = 0
         var firstSavedId: String? = null
 
+        val frameFallbackLat = recordedTelemetry.firstOrNull()?.latitude
+            ?: associatedRoute?.centerLat
+            ?: _userLocation.value.takeIf { it.hasFix }?.latitude
+        val frameFallbackLng = recordedTelemetry.firstOrNull()?.longitude
+            ?: associatedRoute?.centerLng
+            ?: _userLocation.value.takeIf { it.hasFix }?.longitude
+
         for ((idx, frame) in extracted.withIndex()) {
             _scanState.value = ScanUiState.Scanning(
                 currentFrame = idx + 1,
@@ -837,7 +851,14 @@ class GreenGuardianViewModel(
                 extractedFrames = extracted,
                 completedResults = results.toList()
             )
-            val analysis = frameAnalyzer.analyzeFrame(frame)
+            val rawAnalysis = frameAnalyzer.analyzeFrame(frame)
+            val analysis = rawAnalysis.withResolvedCoordinates(
+                route = associatedRoute,
+                totalDurationMs = totalDurationMs,
+                fallbackLat = frameFallbackLat,
+                fallbackLng = frameFallbackLng,
+                recordedTelemetry = recordedTelemetry
+            )
             results.add(analysis)
 
             if (analysis.hasInvasivePlant) {

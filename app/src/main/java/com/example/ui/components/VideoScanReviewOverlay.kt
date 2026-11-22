@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
@@ -31,6 +33,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +54,7 @@ import com.example.ai.FrameAnalysisResult
 import com.example.ui.theme.InvasiveRed
 import com.example.ui.theme.InvasiveRedContainer
 import com.example.ui.theme.OnInvasiveRedContainer
+import com.example.util.GoogleMapsHelper
 import com.example.util.SavedFieldVideo
 import com.example.util.VideoCaptureConfig
 import com.example.util.VideoScanRecord
@@ -63,6 +68,7 @@ fun VideoScanReviewOverlay(
     onWatchVideo: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     val locationStamp = remember(clip.longitude, clip.latitude) {
         VideoCaptureConfig.formatVideoLocation(longitude = clip.longitude, latitude = clip.latitude)
     }
@@ -208,6 +214,55 @@ fun VideoScanReviewOverlay(
                                     fontFamily = FontFamily.Monospace,
                                     color = if (scanRecord.invasiveCount > 0) OnInvasiveRedContainer else MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+                            }
+
+                            if (clip.latitude != null && clip.longitude != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            GoogleMapsHelper.openLocationInGoogleMaps(
+                                                context = context,
+                                                latitude = clip.latitude,
+                                                longitude = clip.longitude,
+                                                label = "Scanned Field Video"
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .testTag("review_open_google_maps_button")
+                                    ) {
+                                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("View in Maps", style = MaterialTheme.typography.labelMedium)
+                                    }
+
+                                    FilledTonalButton(
+                                        onClick = {
+                                            GoogleMapsHelper.openTurnByTurnAssistance(
+                                                context = context,
+                                                latitude = clip.latitude,
+                                                longitude = clip.longitude,
+                                                label = "Scanned Field Site"
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .testTag("review_google_maps_assist_button")
+                                    ) {
+                                        Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Maps Assist", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
                             }
                         }
                     }

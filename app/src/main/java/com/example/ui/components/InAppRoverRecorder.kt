@@ -1,12 +1,10 @@
 package com.example.ui.components
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.camera2.CameraCharacteristics
 import android.net.Uri
-import android.os.Looper
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,12 +28,14 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,7 +58,10 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
@@ -95,7 +98,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -105,21 +110,21 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ai.RecordedTelemetrySample
 import com.example.data.model.FieldRoute
+import com.example.util.ActiveGpsStreamEffect
 import com.example.util.GeoUtils
+import com.example.util.GoogleMapsHelper
 import com.example.util.TimeUtils
 import com.example.util.VideoCaptureConfig
 import com.example.util.VideoQualityPreset
-import com.google.android.gms.location.LocationCallback
-import com.google.android.gms.location.LocationRequest
-import com.google.android.gms.location.LocationResult
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
+import com.example.util.hasLocationPermission as checkLocationPermission
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 private data class DetectedCameraOption(
     val cameraId: String,
@@ -145,6 +150,10 @@ fun InAppRoverRecorderDialog(
     userLat: Double,
     userLng: Double,
     hasLocationFix: Boolean,
+    gpsAccuracyMeters: Float = 0f,
+    gpsLastUpdatedMs: Long = 0L,
+    isActiveGpsEnabled: Boolean = true,
+    onToggleActiveGps: (Boolean) -> Unit = {},
     onUpdateUserLocation: (Double, Double, Float) -> Unit,
     onVideoRecorded: (
         videoUri: Uri,
@@ -171,6 +180,10 @@ fun InAppRoverRecorderDialog(
         )
     }
 
+    var hasLocationPermission by remember {
+        mutableStateOf(checkLocationPermission(context))
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -178,6 +191,7 @@ fun InAppRoverRecorderDialog(
                     context,
                     Manifest.permission.CAMERA
                 ) == PackageManager.PERMISSION_GRANTED
+                hasLocationPermission = checkLocationPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -190,49 +204,34 @@ fun InAppRoverRecorderDialog(
         hasCameraPermission = granted
     }
 
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        hasLocationPermission = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            checkLocationPermission(context)
+    }
+
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        } else if (isActiveGpsEnabled && !hasLocationPermission) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         }
     }
 
-    val hasLocationPermission = remember {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-    }
-    val latestOnUpdateLoc by rememberUpdatedState(onUpdateUserLocation)
-
-    @SuppressLint("MissingPermission")
-    DisposableEffect(hasLocationPermission) {
-        if (!hasLocationPermission) {
-            onDispose { }
-        } else {
-            var client: com.google.android.gms.location.FusedLocationProviderClient? = null
-            var callback: LocationCallback? = null
-            try {
-                client = LocationServices.getFusedLocationProviderClient(context)
-                val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
-                    .setMinUpdateDistanceMeters(0.5f)
-                    .build()
-                callback = object : LocationCallback() {
-                    override fun onLocationResult(result: LocationResult) {
-                        val loc = result.lastLocation ?: return
-                        latestOnUpdateLoc(loc.latitude, loc.longitude, loc.accuracy)
-                    }
-                }
-                client.requestLocationUpdates(request, callback, Looper.getMainLooper())
-            } catch (_: Exception) {
-            }
-            onDispose {
-                try {
-                    if (callback != null) client?.removeLocationUpdates(callback)
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
+    ActiveGpsStreamEffect(
+        context = context,
+        enabled = isActiveGpsEnabled,
+        permissionGranted = hasLocationPermission,
+        intervalMillis = 2000L,
+        onLocationUpdate = onUpdateUserLocation
+    )
 
     var availableCameras by remember { mutableStateOf<List<DetectedCameraOption>>(emptyList()) }
     var requestedCameraId by remember { mutableStateOf<String?>(null) }
@@ -264,9 +263,11 @@ fun InAppRoverRecorderDialog(
     val latestLng by rememberUpdatedState(userLng)
     val latestHasFix by rememberUpdatedState(hasLocationFix)
 
+    var currentTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
-            currentCstClock = TimeUtils.formatCstClock()
+            currentTimeMs = System.currentTimeMillis()
+            currentCstClock = TimeUtils.formatCstClock(currentTimeMs)
             delay(1000L)
         }
     }
@@ -354,17 +355,17 @@ fun InAppRoverRecorderDialog(
         }
     }
 
-    // Precision timer + GPS telemetry sampler + automatic < 1 minute (59s) cutoff
+    // Precision timer + 2-second Active GPS telemetry sampler + automatic 3-minute (180s) cutoff
     LaunchedEffect(isRecording) {
         if (isRecording) {
             elapsedMs = 0L
-            var lastSampleSecond = -1
+            var lastSampleSecond = -2
             while (isRecording) {
                 val nowElapsed = (System.currentTimeMillis() - recordingStartEpochMs).coerceAtLeast(0L)
                 elapsedMs = VideoCaptureConfig.clampElapsedMs(nowElapsed)
 
                 val wholeSec = (elapsedMs / 1000L).toInt()
-                if (wholeSec > lastSampleSecond) {
+                if (wholeSec == 0 && lastSampleSecond < 0 || wholeSec - lastSampleSecond >= 2) {
                     lastSampleSecond = wholeSec
                     if (latestHasFix) {
                         telemetrySamples.add(
@@ -552,7 +553,8 @@ fun InAppRoverRecorderDialog(
                                         recordedAtEpochMs = startSnapshot,
                                         latitude = clipLat,
                                         longitude = clipLng,
-                                        qualityLabel = qualitySnapshot
+                                        qualityLabel = qualitySnapshot,
+                                        telemetrySamples = telemetrySamples.toList()
                                     )
                                     onVideoSavedToLibrary()
                                     completedClip = CompletedVideoClip(
@@ -690,7 +692,7 @@ fun InAppRoverRecorderDialog(
                         color = Color.White
                     )
                     Text(
-                        text = "Allow camera access to record crisp HD field videos (under 1 minute) directly inside GreenGuardian.",
+                        text = "Allow camera access to record crisp HD field videos (up to 3 minutes) directly inside GreenGuardian.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFD1FAE5)
                     )
@@ -781,7 +783,7 @@ fun InAppRoverRecorderDialog(
                                 Text(
                                     text = when {
                                         isRecording -> "REC ${VideoCaptureConfig.formatClipCounter(elapsedSeconds)}"
-                                        previewStreamState == PreviewView.StreamState.STREAMING -> "HD VIDEO • MAX 59s"
+                                        previewStreamState == PreviewView.StreamState.STREAMING -> "HD VIDEO • MAX 3m"
                                         else -> "STARTING..."
                                     },
                                     style = MaterialTheme.typography.labelMedium,
@@ -864,12 +866,12 @@ fun InAppRoverRecorderDialog(
                         }
                     }
 
-                    // Live < 1 minute progress bar while recording
+                    // Live 3-minute progress bar while recording
                     if (isRecording) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             LinearProgressIndicator(
                                 progress = { clipProgress },
-                                color = if (remainingSec <= 10) Color(0xFFEF4444) else Color(0xFF4ADE80),
+                                color = if (remainingSec <= 15) Color(0xFFEF4444) else Color(0xFF4ADE80),
                                 trackColor = Color(0x55FFFFFF),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -886,9 +888,9 @@ fun InAppRoverRecorderDialog(
                                     color = Color(0xFFE2F5E9)
                                 )
                                 Text(
-                                    text = "${remainingSec}s remaining (auto-stops under 1 min)",
+                                    text = "${VideoCaptureConfig.formatTimer(remainingSec)} remaining (max 3m)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (remainingSec <= 10) Color(0xFFFCA5A5) else Color(0xFFA3E635),
+                                    color = if (remainingSec <= 15) Color(0xFFFCA5A5) else Color(0xFFA3E635),
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -914,6 +916,58 @@ fun InAppRoverRecorderDialog(
                             }
                         }
                     }
+
+                    // Live Active GPS Coordinates & Google Maps Assistance HUD directly on the live video feed
+                    LiveVideoActiveGpsHud(
+                        hasLocationPermission = hasLocationPermission,
+                        isActiveGpsEnabled = isActiveGpsEnabled,
+                        hasLocationFix = hasLocationFix,
+                        userLat = userLat,
+                        userLng = userLng,
+                        accuracyMeters = gpsAccuracyMeters,
+                        lastUpdatedMs = gpsLastUpdatedMs,
+                        currentTimeMs = currentTimeMs,
+                        associatedRoute = associatedRoute,
+                        pulseAlpha = recDotAlpha,
+                        onRequestLocationPermission = {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        },
+                        onToggleActiveGps = { onToggleActiveGps(!isActiveGpsEnabled) },
+                        onOpenGoogleMaps = {
+                            val mapLat = if (hasLocationFix) userLat else associatedRoute?.centerLat
+                            val mapLng = if (hasLocationFix) userLng else associatedRoute?.centerLng
+                            if (mapLat != null && mapLng != null) {
+                                GoogleMapsHelper.openLocationInGoogleMaps(
+                                    context = context,
+                                    latitude = mapLat,
+                                    longitude = mapLng,
+                                    label = "GreenGuardian Live Field Position"
+                                )
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        onOpenGoogleMapsDirections = associatedRoute?.waypoints?.firstOrNull()?.let { wp ->
+                            {
+                                GoogleMapsHelper.openTurnByTurnAssistance(
+                                    context = context,
+                                    latitude = wp.lat,
+                                    longitude = wp.lng,
+                                    label = associatedRoute.name
+                                )
+                            }
+                        }
+                    )
                 }
 
                 // Bottom HUD & Shutter Controls
@@ -956,22 +1010,26 @@ fun InAppRoverRecorderDialog(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.GpsFixed,
                                     contentDescription = null,
-                                    tint = Color(0xFFA3E635),
+                                    tint = if (hasLocationFix) Color(0xFFA3E635) else Color(0xFFFCD34D),
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (hasLocationFix) {
-                                        GeoUtils.formatCoords(userLat, userLng)
-                                    } else {
-                                        associatedRoute?.let { "Route: ${it.name}" } ?: "GPS ready"
+                                    text = when {
+                                        hasLocationFix -> VideoCaptureConfig.formatVideoLocation(userLng, userLat)
+                                        associatedRoute != null -> "Route: ${associatedRoute.name}"
+                                        else -> "Waiting for Active GPS..."
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFE2F5E9)
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFFE2F5E9),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Row(
@@ -1015,7 +1073,7 @@ fun InAppRoverRecorderDialog(
                             Icon(Icons.Filled.Cameraswitch, contentDescription = "Switch camera")
                         }
 
-                        // Pro Circular Record Button with < 1 min Progress Ring
+                        // Pro Circular Record Button with 3-min Progress Ring
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -1034,7 +1092,7 @@ fun InAppRoverRecorderDialog(
                                 )
                                 if (isRecording && clipProgress > 0f) {
                                     drawArc(
-                                        color = if (remainingSec <= 10) Color(0xFFEF4444) else Color(0xFF4ADE80),
+                                        color = if (remainingSec <= 15) Color(0xFFEF4444) else Color(0xFF4ADE80),
                                         startAngle = -90f,
                                         sweepAngle = 360f * clipProgress,
                                         useCenter = false,
@@ -1088,7 +1146,7 @@ fun InAppRoverRecorderDialog(
                                 isFinalizing -> "Saving HD video..."
                                 isRecording -> "Tap square to stop & preview"
                                 isCapturingPhoto -> "Capturing frame..."
-                                else -> "Tap red button to record (${selectedQuality.badgeLabel}, max 59s)"
+                                else -> "Tap red button to record (${selectedQuality.badgeLabel}, max 3 min)"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFD1FAE5)
@@ -1144,5 +1202,231 @@ private fun ViewfinderReticleOverlay(
         // Bottom-right
         drawLine(bracketColor, Offset(w, h), Offset(w - len, h), strokeWidth = stroke, cap = StrokeCap.Round)
         drawLine(bracketColor, Offset(w, h), Offset(w, h - len), strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun LiveVideoActiveGpsHud(
+    hasLocationPermission: Boolean,
+    isActiveGpsEnabled: Boolean,
+    hasLocationFix: Boolean,
+    userLat: Double,
+    userLng: Double,
+    accuracyMeters: Float,
+    lastUpdatedMs: Long,
+    currentTimeMs: Long,
+    associatedRoute: FieldRoute?,
+    pulseAlpha: Float,
+    onRequestLocationPermission: () -> Unit,
+    onToggleActiveGps: () -> Unit,
+    onOpenGoogleMaps: () -> Unit,
+    onOpenGoogleMapsDirections: (() -> Unit)?
+) {
+    val ageSec = if (lastUpdatedMs > 0L) {
+        ((currentTimeMs - lastUpdatedMs).coerceAtLeast(0L) / 1000L).toInt()
+    } else {
+        null
+    }
+    val hasMapsTarget = hasLocationFix || associatedRoute != null
+
+    Surface(
+        color = Color(0xCC06110B),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                !hasLocationPermission -> Color(0xFFF59E0B)
+                isActiveGpsEnabled && hasLocationFix -> Color(0xFF4ADE80).copy(alpha = 0.7f)
+                else -> Color.White.copy(alpha = 0.25f)
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("live_video_gps_hud")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isActiveGpsEnabled && hasLocationPermission) Icons.Filled.GpsFixed else Icons.Filled.GpsOff,
+                        contentDescription = "Active GPS status",
+                        tint = when {
+                            !hasLocationPermission -> Color(0xFFFBBF24)
+                            isActiveGpsEnabled && hasLocationFix -> Color(0xFF4ADE80)
+                            isActiveGpsEnabled -> Color(0xFFA3E635)
+                            else -> Color(0xFF9CA3AF)
+                        },
+                        modifier = Modifier
+                            .size(15.dp)
+                            .alpha(if (isActiveGpsEnabled && hasLocationPermission) pulseAlpha else 1f)
+                    )
+                    Text(
+                        text = when {
+                            !hasLocationPermission -> "GPS PERMISSION NEEDED"
+                            !isActiveGpsEnabled -> "ACTIVE GPS PAUSED"
+                            hasLocationFix -> "LIVE GPS • 2s STREAM"
+                            else -> "ACTIVE GPS • LOCKING..."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+
+                if (hasLocationPermission && isActiveGpsEnabled) {
+                    val badgeDetail = buildString {
+                        if (hasLocationFix && accuracyMeters > 0f) {
+                            append("±${accuracyMeters.roundToInt()}m")
+                        }
+                        if (ageSec != null) {
+                            if (isNotEmpty()) append(" • ")
+                            append(if (ageSec <= 2) "LIVE" else "${ageSec}s ago")
+                        }
+                    }
+                    if (badgeDetail.isNotBlank()) {
+                        Surface(
+                            color = Color(0x334ADE80),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = badgeDetail,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFBBF7D0),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hasLocationFix) {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "LAT %.5f  |  LON %.5f",
+                        userLat,
+                        userLng
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFA3E635),
+                    modifier = Modifier.testTag("live_video_coordinates_text")
+                )
+            } else {
+                Text(
+                    text = if (!hasLocationPermission) {
+                        "Tap 'Allow GPS' to show live updating coordinates on video."
+                    } else {
+                        associatedRoute?.centerLat?.let { cLat ->
+                            val cLng = associatedRoute.centerLng ?: userLng
+                            "Waiting for GPS fix • Route center: ${GeoUtils.formatCoords(cLat, cLng)}"
+                        } ?: "Acquiring satellite lock (~2s updates)..."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFD1FAE5)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = if (!hasLocationPermission) Color(0xFFD97706) else Color(0xFF14532D),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (!hasLocationPermission) onRequestLocationPermission() else onToggleActiveGps()
+                        }
+                        .testTag("live_video_gps_toggle_button")
+                ) {
+                    Text(
+                        text = when {
+                            !hasLocationPermission -> "Allow GPS"
+                            isActiveGpsEnabled -> "GPS: ON"
+                            else -> "GPS: OFF"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (hasMapsTarget) {
+                    Surface(
+                        color = Color(0xFF1D4ED8),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenGoogleMaps)
+                            .testTag("live_video_google_maps_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Map,
+                                contentDescription = "Open in Google Maps",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Google Maps",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                if (onOpenGoogleMapsDirections != null) {
+                    Surface(
+                        color = Color(0xFF0F766E),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenGoogleMapsDirections)
+                            .testTag("live_video_maps_assist_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Navigation,
+                                contentDescription = "Walking assistance in Google Maps",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Assist",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

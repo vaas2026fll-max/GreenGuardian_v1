@@ -147,41 +147,28 @@ class InvasiveFrameAnalyzer(
             val frames = mutableListOf<ExtractedFrame>()
 
             for (i in 0 until count) {
-                val timestampMs = ((i * stepMs) + (stepMs / 2)).coerceIn(0L, durationMs - 50L)
-                val rawBitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-                    retriever.getScaledFrameAtTime(
-                        timestampMs * 1000L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        768,
-                        768
-                    ) ?: retriever.getFrameAtTime(
-                        timestampMs * 1000L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                    )
-                } else {
-                    retriever.getFrameAtTime(
-                        timestampMs * 1000L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                    )
-                } ?: retriever.getFrameAtTime(timestampMs * 1000L)
+                val centerMs = ((i * stepMs) + (stepMs / 2)).coerceIn(0L, (durationMs - 50L).coerceAtLeast(0L))
+                val (bestTsMs, bestBitmap) = extractSharpestFrameNear(
+                    retriever = retriever,
+                    centerMs = centerMs,
+                    durationMs = durationMs
+                ) ?: continue
 
-                if (rawBitmap != null) {
-                    val scaled = scaleDownBitmap(rawBitmap, 768)
-                    if (scaled !== rawBitmap) rawBitmap.recycle()
-                    val thumbFile = File(thumbDir, "frame_${sessionTag}_$i.jpg")
-                    FileOutputStream(thumbFile).use { out ->
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                    }
-                    scaled.recycle()
-                    frames.add(
-                        ExtractedFrame(
-                            frameIndex = i,
-                            timestampMs = timestampMs,
-                            capturedAtEpochMs = captureStartEpochMs + timestampMs,
-                            localThumbnailPath = thumbFile.absolutePath
-                        )
-                    )
+                val scaled = scaleDownBitmap(bestBitmap, TARGET_IMAGE_MAX_DIM)
+                if (scaled !== bestBitmap) bestBitmap.recycle()
+                val thumbFile = File(thumbDir, "frame_${sessionTag}_$i.jpg")
+                FileOutputStream(thumbFile).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
                 }
+                scaled.recycle()
+                frames.add(
+                    ExtractedFrame(
+                        frameIndex = i,
+                        timestampMs = bestTsMs,
+                        capturedAtEpochMs = captureStartEpochMs + bestTsMs,
+                        localThumbnailPath = thumbFile.absolutePath
+                    )
+                )
             }
             durationMs to frames
         } finally {
@@ -190,6 +177,70 @@ class InvasiveFrameAnalyzer(
             } catch (_: Exception) {
             }
         }
+    }
+
+    /**
+     * Probes up to 3 nearby timestamps around [centerMs] and keeps the frame with the highest
+     * Laplacian sharpness score to minimize motion blur on moving rover/handheld footage.
+     */
+    private fun extractSharpestFrameNear(
+        retriever: MediaMetadataRetriever,
+        centerMs: Long,
+        durationMs: Long
+    ): Pair<Long, Bitmap>? {
+        val maxTs = (durationMs - 50L).coerceAtLeast(0L)
+        val probeTimestamps = if (durationMs >= 1500L) {
+            listOf(
+                (centerMs - BLUR_PROBE_OFFSET_MS).coerceIn(0L, maxTs),
+                centerMs.coerceIn(0L, maxTs),
+                (centerMs + BLUR_PROBE_OFFSET_MS).coerceIn(0L, maxTs)
+            ).distinct()
+        } else {
+            listOf(centerMs.coerceIn(0L, maxTs))
+        }
+
+        var bestTs = centerMs
+        var bestBitmap: Bitmap? = null
+        var bestScore = -1.0
+
+        for (tsMs in probeTimestamps) {
+            val candidate = decodeFrameAt(retriever, tsMs) ?: continue
+            val score = if (probeTimestamps.size > 1) computeSharpnessScore(candidate) else 1.0
+            if (bestBitmap == null || score > bestScore) {
+                bestBitmap?.recycle()
+                bestBitmap = candidate
+                bestTs = tsMs
+                bestScore = score
+            } else {
+                candidate.recycle()
+            }
+        }
+
+        return bestBitmap?.let { bestTs to it }
+    }
+
+    private fun decodeFrameAt(retriever: MediaMetadataRetriever, timestampMs: Long): Bitmap? {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            retriever.getScaledFrameAtTime(
+                timestampMs * 1000L,
+                MediaMetadataRetriever.OPTION_CLOSEST,
+                TARGET_IMAGE_MAX_DIM,
+                TARGET_IMAGE_MAX_DIM
+            ) ?: retriever.getScaledFrameAtTime(
+                timestampMs * 1000L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                TARGET_IMAGE_MAX_DIM,
+                TARGET_IMAGE_MAX_DIM
+            ) ?: retriever.getFrameAtTime(
+                timestampMs * 1000L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            )
+        } else {
+            retriever.getFrameAtTime(
+                timestampMs * 1000L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            )
+        } ?: retriever.getFrameAtTime(timestampMs * 1000L)
     }
 
     suspend fun loadFrameFromImageUri(
@@ -204,15 +255,20 @@ class InvasiveFrameAnalyzer(
         context.contentResolver.openInputStream(imageUri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOpts)
         }
-        val sampleSize = calculateInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, 1024, 1024)
+        val sampleSize = calculateInSampleSize(
+            boundsOpts.outWidth,
+            boundsOpts.outHeight,
+            TARGET_IMAGE_MAX_DIM,
+            TARGET_IMAGE_MAX_DIM
+        )
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         context.contentResolver.openInputStream(imageUri)?.use { stream ->
             val raw = BitmapFactory.decodeStream(stream, null, decodeOpts) ?: return@use null
-            val scaled = scaleDownBitmap(raw, 768)
+            val scaled = scaleDownBitmap(raw, TARGET_IMAGE_MAX_DIM)
             if (scaled !== raw) raw.recycle()
             val thumbFile = File(thumbDir, "img_${sessionTag}_$index.jpg")
             FileOutputStream(thumbFile).use { out ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
             }
             scaled.recycle()
             ExtractedFrame(
@@ -273,7 +329,58 @@ class InvasiveFrameAnalyzer(
         return inSampleSize.coerceAtLeast(1)
     }
 
-    private companion object {
-        const val TAG = "InvasiveFrameAnalyzer"
+    companion object {
+        private const val TAG = "InvasiveFrameAnalyzer"
+        /** Pl@ntNet recommends >= 800px (and downsizes at 1280px) with ~90% JPEG quality for best accuracy. */
+        const val TARGET_IMAGE_MAX_DIM = 1280
+        const val JPEG_QUALITY = 92
+        private const val BLUR_PROBE_OFFSET_MS = 200L
+
+        /**
+         * Fast Laplacian variance sharpness estimator over a small downsampled grayscale grid.
+         * Higher values indicate crisper leaf/stem edges and less motion blur.
+         */
+        fun computeSharpnessScore(bitmap: Bitmap): Double {
+            val sampleW = bitmap.width.coerceAtMost(96)
+            val sampleH = bitmap.height.coerceAtMost(96)
+            if (sampleW < 3 || sampleH < 3) return 0.0
+            val small = if (bitmap.width != sampleW || bitmap.height != sampleH) {
+                Bitmap.createScaledBitmap(bitmap, sampleW, sampleH, false)
+            } else {
+                bitmap
+            }
+            val pixels = IntArray(sampleW * sampleH)
+            small.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH)
+            if (small !== bitmap) small.recycle()
+
+            val luma = DoubleArray(pixels.size) { i ->
+                val p = pixels[i]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                0.299 * r + 0.587 * g + 0.114 * b
+            }
+
+            var sum = 0.0
+            var sumSq = 0.0
+            var count = 0
+            for (y in 1 until sampleH - 1) {
+                val row = y * sampleW
+                for (x in 1 until sampleW - 1) {
+                    val idx = row + x
+                    val lap = (4.0 * luma[idx]) -
+                        luma[idx - 1] -
+                        luma[idx + 1] -
+                        luma[idx - sampleW] -
+                        luma[idx + sampleW]
+                    sum += lap
+                    sumSq += lap * lap
+                    count++
+                }
+            }
+            if (count == 0) return 0.0
+            val mean = sum / count
+            return (sumSq / count) - (mean * mean)
+        }
     }
 }

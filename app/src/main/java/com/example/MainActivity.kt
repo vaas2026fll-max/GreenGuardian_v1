@@ -1,10 +1,13 @@
 package com.example
 
+import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -35,6 +38,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,7 +53,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -66,6 +73,8 @@ import com.example.ui.screens.PlantLogScreen
 import com.example.ui.screens.ScanFootageScreen
 import com.example.ui.theme.GreenGuardianTheme
 import com.example.ui.viewmodel.GreenGuardianViewModel
+import com.example.util.ActiveGpsStreamEffect
+import com.example.util.hasLocationPermission
 
 private data class NavTab(
     val labelRes: Int,
@@ -134,6 +143,34 @@ fun GreenGuardianShell() {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showRoverConnectionSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasGpsPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        hasGpsPermission = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasLocationPermission(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasGpsPermission = hasLocationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    ActiveGpsStreamEffect(
+        context = context,
+        enabled = userLocation.isActiveGpsEnabled,
+        permissionGranted = hasGpsPermission,
+        intervalMillis = 2000L,
+        onLocationUpdate = viewModel::updateUserLocation
+    )
 
     LaunchedEffect(actionMessage) {
         val msg = actionMessage
@@ -285,6 +322,20 @@ fun GreenGuardianShell() {
                             userLat = userLocation.latitude,
                             userLng = userLocation.longitude,
                             hasLocationFix = userLocation.hasFix,
+                            gpsAccuracyMeters = userLocation.accuracyMeters,
+                            gpsLastUpdatedMs = userLocation.lastUpdatedEpochMs,
+                            isActiveGpsEnabled = userLocation.isActiveGpsEnabled,
+                            onToggleActiveGps = { enabled ->
+                                if (enabled && !hasGpsPermission) {
+                                    gpsPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                                viewModel.setActiveGpsEnabled(enabled)
+                            },
                             onUpdateUserLocation = viewModel::updateUserLocation,
                             onSelectRoute = viewModel::selectRouteForScan,
                             onScanVideo = { uri, count, route, startEpochMs, telemetry ->

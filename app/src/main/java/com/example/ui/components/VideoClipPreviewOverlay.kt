@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -45,11 +46,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.util.GoogleMapsHelper
 import com.example.util.VideoCaptureConfig
 import com.example.util.VideoScanRecord
 
@@ -70,6 +73,7 @@ fun VideoClipPreviewOverlay(
 ) {
     var isPlaying by remember { mutableStateOf(true) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    val context = LocalContext.current
 
     val locationStamp = remember(longitude, latitude) {
         VideoCaptureConfig.formatVideoLocation(longitude = longitude, latitude = latitude)
@@ -331,6 +335,33 @@ fun VideoClipPreviewOverlay(
                         .testTag("keep_video_button")
                 ) {
                     Text("Keep Video")
+                }
+
+                if (latitude != null && longitude != null) {
+                    OutlinedButton(
+                        onClick = {
+                            GoogleMapsHelper.openLocationInGoogleMaps(
+                                context = context,
+                                latitude = latitude,
+                                longitude = longitude,
+                                label = "GreenGuardian Field Video"
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("preview_open_google_maps_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Map,
+                            contentDescription = null,
+                            tint = Color(0xFF93C5FD),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Google Maps", color = Color(0xFF93C5FD))
+                    }
                 }
             }
         }

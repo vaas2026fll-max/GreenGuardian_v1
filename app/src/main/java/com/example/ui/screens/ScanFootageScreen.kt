@@ -32,6 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.GpsOff
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -41,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +51,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -86,14 +91,17 @@ import com.example.ui.theme.OnInvasiveRedContainer
 import com.example.ui.viewmodel.DataUiState
 import com.example.ui.viewmodel.ScanUiState
 import com.example.util.GeoUtils
+import com.example.util.GoogleMapsHelper
 import com.example.util.SavedFieldVideo
 import com.example.util.TimeUtils
 import com.example.util.VideoCaptureConfig
+import com.example.util.hasLocationPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class DetectionFilter(val label: String) {
     ALL("All"),
@@ -111,6 +119,10 @@ fun ScanFootageScreen(
     userLat: Double,
     userLng: Double,
     hasLocationFix: Boolean,
+    gpsAccuracyMeters: Float = 0f,
+    gpsLastUpdatedMs: Long = 0L,
+    isActiveGpsEnabled: Boolean = true,
+    onToggleActiveGps: (Boolean) -> Unit = {},
     onUpdateUserLocation: (Double, Double, Float) -> Unit,
     onSelectRoute: (String?) -> Unit,
     onScanVideo: (
@@ -152,6 +164,7 @@ fun ScanFootageScreen(
     var liveCstTime by remember { mutableStateOf(TimeUtils.formatCstClock()) }
 
     val context = LocalContext.current
+    val hasGpsPermission = hasLocationPermission(context)
 
     LaunchedEffect(videoLibraryVersion) {
         val loaded = withContext(Dispatchers.IO) {
@@ -333,11 +346,49 @@ fun ScanFootageScreen(
                         }
                     }
                     Text(
-                        text = "Record HD field videos below, preview them with their GPS location and timestamp, and check a video to scan for invasive plants.",
+                        text = "Record HD field videos (up to 3 min) with live 2s GPS coordinates and Google Maps assistance, then check a video to scan.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            item {
+                ActiveGpsAssistCard(
+                    hasGpsPermission = hasGpsPermission,
+                    isActiveGpsEnabled = isActiveGpsEnabled,
+                    hasLocationFix = hasLocationFix,
+                    userLat = userLat,
+                    userLng = userLng,
+                    accuracyMeters = gpsAccuracyMeters,
+                    lastUpdatedMs = gpsLastUpdatedMs,
+                    fallbackRoute = selectedRoute,
+                    onToggleActiveGps = onToggleActiveGps,
+                    onOpenGoogleMaps = {
+                        val mapLat = if (hasLocationFix) userLat else selectedRoute?.centerLat
+                        val mapLng = if (hasLocationFix) userLng else selectedRoute?.centerLng
+                        if (mapLat != null && mapLng != null) {
+                            GoogleMapsHelper.openLocationInGoogleMaps(
+                                context = context,
+                                latitude = mapLat,
+                                longitude = mapLng,
+                                label = "GreenGuardian Field GPS"
+                            )
+                        } else {
+                            onToggleActiveGps(true)
+                        }
+                    },
+                    onOpenGoogleMapsAssist = selectedRoute?.waypoints?.firstOrNull()?.let { wp ->
+                        {
+                            GoogleMapsHelper.openTurnByTurnAssistance(
+                                context = context,
+                                latitude = wp.lat,
+                                longitude = wp.lng,
+                                label = selectedRoute.name
+                            )
+                        }
+                    }
+                )
             }
 
             item {
@@ -379,8 +430,8 @@ fun ScanFootageScreen(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(4, 6, 10).forEach { count ->
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf(4, 6, 10, 15)) { count ->
                                 FilterChip(
                                     selected = frameCount == count,
                                     onClick = { frameCount = count },
@@ -757,6 +808,10 @@ fun ScanFootageScreen(
             userLat = userLat,
             userLng = userLng,
             hasLocationFix = hasLocationFix,
+            gpsAccuracyMeters = gpsAccuracyMeters,
+            gpsLastUpdatedMs = gpsLastUpdatedMs,
+            isActiveGpsEnabled = isActiveGpsEnabled,
+            onToggleActiveGps = onToggleActiveGps,
             onUpdateUserLocation = onUpdateUserLocation,
             onVideoRecorded = { videoUri, startMs, telemetry ->
                 showInAppCamera = false
@@ -782,10 +837,12 @@ fun ScanFootageScreen(
         BackHandler {
             previewedSavedVideo = null
         }
-        val clipTelemetry = if (clip.latitude != null && clip.longitude != null) {
-            listOf(RecordedTelemetrySample(0L, clip.latitude, clip.longitude))
-        } else {
-            emptyList()
+        val clipTelemetry = clip.telemetrySamples.ifEmpty {
+            if (clip.latitude != null && clip.longitude != null) {
+                listOf(RecordedTelemetrySample(0L, clip.latitude, clip.longitude))
+            } else {
+                emptyList()
+            }
         }
         VideoClipPreviewOverlay(
             videoUri = clip.uri,
@@ -1150,4 +1207,135 @@ private fun formatTimestampMs(ms: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+@Composable
+private fun ActiveGpsAssistCard(
+    hasGpsPermission: Boolean,
+    isActiveGpsEnabled: Boolean,
+    hasLocationFix: Boolean,
+    userLat: Double,
+    userLng: Double,
+    accuracyMeters: Float,
+    lastUpdatedMs: Long,
+    fallbackRoute: FieldRoute?,
+    onToggleActiveGps: (Boolean) -> Unit,
+    onOpenGoogleMaps: () -> Unit,
+    onOpenGoogleMapsAssist: (() -> Unit)?
+) {
+    val mapsReady = hasLocationFix || fallbackRoute != null
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActiveGpsEnabled && hasLocationFix) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_gps_assist_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (isActiveGpsEnabled && hasGpsPermission) {
+                            Icons.Filled.GpsFixed
+                        } else {
+                            Icons.Filled.GpsOff
+                        },
+                        contentDescription = null,
+                        tint = if (isActiveGpsEnabled && hasLocationFix) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = when {
+                                !hasGpsPermission -> "Active GPS (Permission Required)"
+                                !isActiveGpsEnabled -> "Active GPS Paused"
+                                hasLocationFix -> "Active GPS Stream (~2s updates)"
+                                else -> "Active GPS • Locking Satellites..."
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val subtitle = when {
+                            hasLocationFix -> {
+                                val accLabel = if (accuracyMeters > 0f) " • ±${accuracyMeters.roundToInt()}m" else ""
+                                val timeLabel = if (lastUpdatedMs > 0L) " • ${TimeUtils.formatCstClock(lastUpdatedMs)}" else ""
+                                "${GeoUtils.formatCoords(userLat, userLng)}$accLabel$timeLabel"
+                            }
+                            !hasGpsPermission -> "Turn on Active GPS to tag live video coordinates every 2 seconds."
+                            else -> "Waiting for high-accuracy GPS coordinate fix..."
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = if (hasLocationFix) FontFamily.Monospace else FontFamily.Default,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Switch(
+                    checked = isActiveGpsEnabled && hasGpsPermission,
+                    onCheckedChange = onToggleActiveGps,
+                    modifier = Modifier.testTag("active_gps_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenGoogleMaps,
+                    enabled = mapsReady,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("scan_open_google_maps_button")
+                ) {
+                    Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Google Maps Pin", style = MaterialTheme.typography.labelMedium)
+                }
+
+                if (onOpenGoogleMapsAssist != null) {
+                    FilledTonalButton(
+                        onClick = onOpenGoogleMapsAssist,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("scan_google_maps_assist_button")
+                    ) {
+                        Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Route Assist", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
 }

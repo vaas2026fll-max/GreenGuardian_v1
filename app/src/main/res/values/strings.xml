@@ -8,7 +8,7 @@
     <string name="field_rover_subtitle">Field Rover Command</string>
     <string name="rover_connect_label">Connect Rover</string>
     <string name="rover_return_home_action">Return Home</string>
-    <string name="record_hd_video_cta">Record HD Video (&lt; 1 min)</string>
+    <string name="record_hd_video_cta">Record HD Video (Max 3 min)</string>
     <string name="recent_field_videos_title">Field Videos</string>
     <string name="scan_selected_videos_cta">Scan Selected Video</string>
     <string name="empty_field_videos_title">No Field Videos Yet</string>

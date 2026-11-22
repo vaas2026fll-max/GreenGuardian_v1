@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RateReview
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.util.GoogleMapsHelper
 import com.example.util.SavedFieldVideo
 import com.example.util.VideoCaptureConfig
 
@@ -216,6 +219,7 @@ private fun SelectableFieldVideoRow(
     onReview: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     val durationSec = (clip.durationMs / 1000L).toInt().coerceAtLeast(1)
     val locationStamp = remember(clip.longitude, clip.latitude) {
         VideoCaptureConfig.formatVideoLocation(longitude = clip.longitude, latitude = clip.latitude)
@@ -439,8 +443,31 @@ private fun SelectableFieldVideoRow(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (clip.latitude != null && clip.longitude != null) {
+                            IconButton(
+                                onClick = {
+                                    GoogleMapsHelper.openLocationInGoogleMaps(
+                                        context = context,
+                                        latitude = clip.latitude,
+                                        longitude = clip.longitude,
+                                        label = "Field Video ($dateTimeStamp)"
+                                    )
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("video_google_maps_button_${clip.file.name}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Map,
+                                    contentDescription = "Open video location in Google Maps",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
                         if (scanRecord != null) {
                             FilledTonalButton(
                                 onClick = onReview,

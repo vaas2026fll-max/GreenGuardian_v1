@@ -1,6 +1,7 @@
 package com.example.util
 
 import com.example.ai.FrameAnalysisResult
+import com.example.ai.RecordedTelemetrySample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,32 +16,32 @@ import java.io.File
 class VideoCaptureConfigTest {
 
     @Test
-    fun maxClipDuration_isStrictlyUnderOneMinute() {
-        assertTrue(VideoCaptureConfig.MAX_CLIP_DURATION_SECONDS < 60)
-        assertEquals(59, VideoCaptureConfig.MAX_CLIP_DURATION_SECONDS)
-        assertEquals(59_000L, VideoCaptureConfig.MAX_CLIP_DURATION_MS)
+    fun maxClipDuration_isThreeMinutes() {
+        assertEquals(180, VideoCaptureConfig.MAX_CLIP_DURATION_SECONDS)
+        assertEquals(180_000L, VideoCaptureConfig.MAX_CLIP_DURATION_MS)
     }
 
     @Test
-    fun autoStopAndProgress_clampAt59Seconds() {
+    fun autoStopAndProgress_clampAt180Seconds() {
         assertFalse(VideoCaptureConfig.shouldAutoStopClip(0L))
-        assertFalse(VideoCaptureConfig.shouldAutoStopClip(58_999L))
-        assertTrue(VideoCaptureConfig.shouldAutoStopClip(59_000L))
-        assertTrue(VideoCaptureConfig.shouldAutoStopClip(75_000L))
+        assertFalse(VideoCaptureConfig.shouldAutoStopClip(179_999L))
+        assertTrue(VideoCaptureConfig.shouldAutoStopClip(180_000L))
+        assertTrue(VideoCaptureConfig.shouldAutoStopClip(210_000L))
 
         assertEquals(0f, VideoCaptureConfig.computeClipProgress(0L), 1e-4f)
-        assertEquals(1f, VideoCaptureConfig.computeClipProgress(59_000L), 1e-4f)
-        assertEquals(1f, VideoCaptureConfig.computeClipProgress(90_000L), 1e-4f)
-        assertEquals(59, VideoCaptureConfig.remainingSeconds(0L))
-        assertEquals(10, VideoCaptureConfig.remainingSeconds(49_000L))
-        assertEquals(0, VideoCaptureConfig.remainingSeconds(59_000L))
+        assertEquals(0.5f, VideoCaptureConfig.computeClipProgress(90_000L), 1e-4f)
+        assertEquals(1f, VideoCaptureConfig.computeClipProgress(180_000L), 1e-4f)
+        assertEquals(1f, VideoCaptureConfig.computeClipProgress(220_000L), 1e-4f)
+        assertEquals(180, VideoCaptureConfig.remainingSeconds(0L))
+        assertEquals(15, VideoCaptureConfig.remainingSeconds(165_000L))
+        assertEquals(0, VideoCaptureConfig.remainingSeconds(180_000L))
     }
 
     @Test
     fun formatTimerAndCounter_renderExpectedStrings() {
-        assertEquals("00:00 / 00:59", VideoCaptureConfig.formatClipCounter(0))
-        assertEquals("00:24 / 00:59", VideoCaptureConfig.formatClipCounter(24))
-        assertEquals("00:59 / 00:59", VideoCaptureConfig.formatClipCounter(99))
+        assertEquals("00:00 / 03:00", VideoCaptureConfig.formatClipCounter(0))
+        assertEquals("01:35 / 03:00", VideoCaptureConfig.formatClipCounter(95))
+        assertEquals("03:00 / 03:00", VideoCaptureConfig.formatClipCounter(240))
         assertEquals("1.5 MB", VideoCaptureConfig.formatFileSize(1_572_864L))
         assertEquals("512 KB", VideoCaptureConfig.formatFileSize(524_288L))
     }
@@ -72,6 +73,18 @@ class VideoCaptureConfigTest {
     }
 
     @Test
+    fun googleMapsHelper_buildsExpectedSearchAndDirectionsUrls() {
+        assertEquals(
+            "https://www.google.com/maps/search/?api=1&query=37.422000,-122.084100",
+            GoogleMapsHelper.buildSearchUrl(37.422, -122.0841)
+        )
+        assertEquals(
+            "https://www.google.com/maps/dir/?api=1&destination=37.422000,-122.084100&travelmode=walking",
+            GoogleMapsHelper.buildDirectionsUrl(37.422, -122.0841)
+        )
+    }
+
+    @Test
     fun videoScanRecord_persistsFramesAndCleansUpOnDelete() {
         val tempDir = File(System.getProperty("java.io.tmpdir"), "gg_scan_test_${System.nanoTime()}").apply { mkdirs() }
         val videoFile = File(tempDir, "field_video_1080p_12345.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
@@ -79,6 +92,19 @@ class VideoCaptureConfigTest {
 
         try {
             assertNull(VideoCaptureConfig.loadVideoScanRecord(videoFile))
+
+            VideoCaptureConfig.saveVideoMetadata(
+                videoFile = videoFile,
+                recordedAtEpochMs = 1_700_000_000_000L,
+                latitude = 37.4220,
+                longitude = -122.0841,
+                qualityLabel = "1080p FHD",
+                telemetrySamples = listOf(
+                    RecordedTelemetrySample(0L, 37.4220, -122.0841),
+                    RecordedTelemetrySample(2000L, 37.4222, -122.0843)
+                )
+            )
+            assertTrue(VideoCaptureConfig.metadataFileFor(videoFile).readText().contains("telemetrySamples"))
 
             val record = VideoScanRecord(
                 scannedAtEpochMs = 1_700_000_000_000L,

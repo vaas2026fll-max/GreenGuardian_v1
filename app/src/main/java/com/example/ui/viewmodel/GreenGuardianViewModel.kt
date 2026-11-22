@@ -61,7 +61,9 @@ data class UserLocationState(
     val latitude: Double = 37.4220,
     val longitude: Double = -122.0841,
     val accuracyMeters: Float = 0f,
-    val hasFix: Boolean = false
+    val hasFix: Boolean = false,
+    val lastUpdatedEpochMs: Long = 0L,
+    val isActiveGpsEnabled: Boolean = true
 )
 
 data class RoutePlannerState(
@@ -428,12 +430,23 @@ class GreenGuardianViewModel(
         return true
     }
 
+    fun setActiveGpsEnabled(enabled: Boolean) {
+        _userLocation.value = _userLocation.value.copy(isActiveGpsEnabled = enabled)
+        _actionMessage.value = if (enabled) {
+            "Active GPS enabled (refreshing coordinates every ~2s)."
+        } else {
+            "Active GPS paused."
+        }
+    }
+
     fun updateUserLocation(lat: Double, lng: Double, accuracyMeters: Float) {
-        _userLocation.value = UserLocationState(
+        val prev = _userLocation.value
+        _userLocation.value = prev.copy(
             latitude = lat,
             longitude = lng,
             accuracyMeters = accuracyMeters,
-            hasFix = true
+            hasFix = true,
+            lastUpdatedEpochMs = System.currentTimeMillis()
         )
         if (roverTelemetry.value.homeLatitude == null) {
             telemetryManager?.setHomeBase(lat, lng)
@@ -631,10 +644,12 @@ class GreenGuardianViewModel(
         if (clips.isEmpty()) return
         if (clips.size == 1) {
             val clip = clips.first()
-            val telemetry = if (clip.latitude != null && clip.longitude != null) {
-                listOf(RecordedTelemetrySample(0L, clip.latitude, clip.longitude))
-            } else {
-                emptyList()
+            val telemetry = clip.telemetrySamples.ifEmpty {
+                if (clip.latitude != null && clip.longitude != null) {
+                    listOf(RecordedTelemetrySample(0L, clip.latitude, clip.longitude))
+                } else {
+                    emptyList()
+                }
             }
             scanRoverVideo(
                 appContext = appContext,

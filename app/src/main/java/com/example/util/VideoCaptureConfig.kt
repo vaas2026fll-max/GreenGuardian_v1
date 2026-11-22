@@ -8,6 +8,7 @@ import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import com.example.ai.FrameAnalysisResult
+import com.example.ai.RecordedTelemetrySample
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -52,15 +53,16 @@ data class SavedFieldVideo(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val thumbnailFile: File? = null,
-    val scanRecord: VideoScanRecord? = null
+    val scanRecord: VideoScanRecord? = null,
+    val telemetrySamples: List<RecordedTelemetrySample> = emptyList()
 ) {
     val isScanned: Boolean
         get() = scanRecord != null
 }
 
 object VideoCaptureConfig {
-    /** Strictly less than 1 minute (59 seconds max). */
-    const val MAX_CLIP_DURATION_SECONDS: Int = 59
+    /** Max clip duration: 3 minutes (180 seconds). */
+    const val MAX_CLIP_DURATION_SECONDS: Int = 180
     const val MAX_CLIP_DURATION_MS: Long = MAX_CLIP_DURATION_SECONDS * 1000L
     const val VIDEO_FILE_PREFIX: String = "field_video_"
     const val VIDEO_FILE_EXTENSION: String = ".mp4"
@@ -165,7 +167,8 @@ object VideoCaptureConfig {
         recordedAtEpochMs: Long,
         latitude: Double?,
         longitude: Double?,
-        qualityLabel: String
+        qualityLabel: String,
+        telemetrySamples: List<RecordedTelemetrySample> = emptyList()
     ) {
         runCatching {
             val json = JSONObject().apply {
@@ -173,6 +176,19 @@ object VideoCaptureConfig {
                 if (latitude != null) put("latitude", latitude)
                 if (longitude != null) put("longitude", longitude)
                 put("qualityLabel", qualityLabel)
+                if (telemetrySamples.isNotEmpty()) {
+                    val arr = JSONArray()
+                    telemetrySamples.forEach { sample ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("elapsedMs", sample.elapsedMs)
+                                put("latitude", sample.latitude)
+                                put("longitude", sample.longitude)
+                            }
+                        )
+                    }
+                    put("telemetrySamples", arr)
+                }
             }
             metadataFileFor(videoFile).writeText(json.toString())
         }
@@ -294,7 +310,8 @@ object VideoCaptureConfig {
                 latitude = meta?.latitude,
                 longitude = meta?.longitude,
                 thumbnailFile = thumb,
-                scanRecord = scanRecord
+                scanRecord = scanRecord,
+                telemetrySamples = meta?.telemetrySamples.orEmpty()
             )
         }
     }
@@ -303,7 +320,8 @@ object VideoCaptureConfig {
         val recordedAtEpochMs: Long?,
         val latitude: Double?,
         val longitude: Double?,
-        val qualityLabel: String?
+        val qualityLabel: String?,
+        val telemetrySamples: List<RecordedTelemetrySample>
     )
 
     private fun readVideoMetadata(videoFile: File): StoredVideoMeta? {
@@ -311,11 +329,29 @@ object VideoCaptureConfig {
         if (!metaFile.exists()) return null
         return runCatching {
             val json = JSONObject(metaFile.readText())
+            val telemetryArr = json.optJSONArray("telemetrySamples")
+            val telemetry = buildList {
+                if (telemetryArr != null) {
+                    for (i in 0 until telemetryArr.length()) {
+                        val obj = telemetryArr.optJSONObject(i) ?: continue
+                        if (obj.has("latitude") && obj.has("longitude")) {
+                            add(
+                                RecordedTelemetrySample(
+                                    elapsedMs = obj.optLong("elapsedMs", 0L),
+                                    latitude = obj.getDouble("latitude"),
+                                    longitude = obj.getDouble("longitude")
+                                )
+                            )
+                        }
+                    }
+                }
+            }
             StoredVideoMeta(
                 recordedAtEpochMs = if (json.has("recordedAtEpochMs")) json.getLong("recordedAtEpochMs") else null,
                 latitude = if (json.has("latitude")) json.getDouble("latitude") else null,
                 longitude = if (json.has("longitude")) json.getDouble("longitude") else null,
-                qualityLabel = json.optString("qualityLabel").takeIf { it.isNotBlank() }
+                qualityLabel = json.optString("qualityLabel").takeIf { it.isNotBlank() },
+                telemetrySamples = telemetry
             )
         }.getOrNull()
     }

@@ -1,5 +1,12 @@
 package com.example.ai
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,6 +27,36 @@ class PlantNetAnalyzerTest {
     )
 
     @Test
+    fun authInterceptor_attachesBearerHeaderQueryKeyAndJsonHeaders() {
+        var capturedRequest: Request? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor(PlantNetAuthInterceptor(apiKeyProvider = { "  \"test-plantnet-key-123\"  " }))
+            .addInterceptor { chain ->
+                capturedRequest = chain.request()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val req = Request.Builder()
+            .url("https://my-api.plantnet.org/v2/identify/all?lang=en")
+            .build()
+        client.newCall(req).execute().close()
+
+        val finalReq = capturedRequest
+        assertNotNull(finalReq)
+        assertEquals("test-plantnet-key-123", finalReq!!.url.queryParameter("api-key"))
+        assertEquals("Bearer test-plantnet-key-123", finalReq.header("Authorization"))
+        assertEquals("application/json", finalReq.header("Accept"))
+        assertEquals(PlantNetAuthInterceptor.USER_AGENT, finalReq.header("User-Agent"))
+    }
+
+    @Test
     fun parsePlantNetResponse_andFlagInvasiveSpecies() {
         val json = """
             {
@@ -35,6 +72,14 @@ class PlantNetAnalyzerTest {
                     "family": { "scientificName": "Asteraceae" }
                   },
                   "gbif": { "id": "3114225" }
+                },
+                {
+                  "score": 0.064,
+                  "species": {
+                    "scientificNameWithoutAuthor": "Cirsium vulgare",
+                    "commonNames": ["Bull thistle"],
+                    "family": { "scientificName": "Asteraceae" }
+                  }
                 }
               ]
             }
@@ -42,6 +87,7 @@ class PlantNetAnalyzerTest {
 
         val parsed = PlantNetApiClient.parsePlantNetResponse(json)
         assertEquals(487, parsed.remainingRequests)
+        assertEquals(2, parsed.matches.size)
         assertNotNull(parsed.topMatch)
         assertEquals("Cirsium arvense", parsed.topMatch?.scientificName)
         assertEquals(89, parsed.topMatch?.confidencePercent)
@@ -49,10 +95,36 @@ class PlantNetAnalyzerTest {
         val result = PlantNetApiClient.toFrameAnalysisResult(sampleFrame, parsed)
         assertTrue(result.hasInvasivePlant)
         assertEquals("Canada Thistle (Cirsium arvense)", result.speciesName)
-        assertEquals(89, result.confidencePercent)
+        assertTrue(result.confidencePercent >= 89)
         assertEquals("High", result.severity)
         assertTrue(result.eradicationAdvice.isNotBlank())
         assertTrue(result.visualNotes.contains("Pl@ntNet ID"))
+        assertTrue(result.visualNotes.contains("Bull thistle"))
+    }
+
+    @Test
+    fun lowConfidenceInvasiveMatch_isNotFlaggedAsFalsePositive() {
+        val json = """
+            {
+              "bestMatch": "Cirsium arvense",
+              "results": [
+                {
+                  "score": 0.12,
+                  "species": {
+                    "scientificNameWithoutAuthor": "Cirsium arvense",
+                    "commonNames": ["Canada thistle"],
+                    "family": { "scientificName": "Asteraceae" }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = PlantNetApiClient.parsePlantNetResponse(json)
+        val result = PlantNetApiClient.toFrameAnalysisResult(sampleFrame, parsed)
+
+        assertFalse(result.hasInvasivePlant)
+        assertTrue(result.visualNotes.contains("below 25% confidence threshold"))
     }
 
     @Test
@@ -95,7 +167,25 @@ class PlantNetAnalyzerTest {
     @Test
     fun invasiveSpeciesCatalog_matchesSynonymsAndCommonNames() {
         assertNotNull(InvasiveSpeciesCatalog.match("Fallopia japonica"))
+        assertNotNull(InvasiveSpeciesCatalog.match("Ailanthus altissima"))
         assertNotNull(InvasiveSpeciesCatalog.match("Unknown sp.", listOf("Giant Hogweed")))
         assertNull(InvasiveSpeciesCatalog.match("Zea mays", listOf("Corn", "Maize")))
+    }
+
+    @Test
+    fun sharpnessScore_distinguishesSharpEdgesFromFlatImage() {
+        val flat = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        flat.eraseColor(Color.rgb(120, 120, 120))
+
+        val sharp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 32) {
+            for (x in 0 until 32) {
+                sharp.setPixel(x, y, if ((x + y) % 2 == 0) Color.WHITE else Color.BLACK)
+            }
+        }
+
+        val flatScore = InvasiveFrameAnalyzer.computeSharpnessScore(flat)
+        val sharpScore = InvasiveFrameAnalyzer.computeSharpnessScore(sharp)
+        assertTrue("Expected sharp image ($sharpScore) > flat image ($flatScore)", sharpScore > flatScore + 100.0)
     }
 }

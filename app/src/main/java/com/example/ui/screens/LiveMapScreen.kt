@@ -2,21 +2,17 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,6 +94,7 @@ import com.example.ui.theme.InvasiveRed
 import com.example.ui.viewmodel.ActiveRouteMissionState
 import com.example.ui.viewmodel.DataUiState
 import com.example.util.GeoUtils
+import com.example.util.GoogleMapsHelper
 import com.example.util.TimeUtils
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -915,6 +912,7 @@ private fun TargetActionCard(
     onMarkEradicated: () -> Unit,
     onNextTarget: () -> Unit
 ) {
+    val context = LocalContext.current
     val thumbFile = remember(target.localThumbnailPath) {
         if (target.localThumbnailPath.isBlank()) null
         else File(target.localThumbnailPath).takeIf { it.exists() }
@@ -981,6 +979,26 @@ private fun TargetActionCard(
                             maxLines = 2
                         )
                     }
+                }
+
+                IconButton(
+                    onClick = {
+                        GoogleMapsHelper.openTurnByTurnAssistance(
+                            context = context,
+                            latitude = target.latitude,
+                            longitude = target.longitude,
+                            label = target.speciesName
+                        )
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("target_google_maps_assist_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Walking assistance in Google Maps",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 if (hasNext) {
@@ -1070,18 +1088,12 @@ private fun openExternalMapsSafely(
     lng: Double,
     label: String
 ) {
-    val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})")
-    val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
-    try {
-        context.startActivity(geoIntent)
-    } catch (_: ActivityNotFoundException) {
-        try {
-            val webUri = Uri.parse("https://maps.google.com/?q=$lat,$lng")
-            context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
-        } catch (_: Exception) {
-            Toast.makeText(context, "No maps or browser app found on this device.", Toast.LENGTH_SHORT).show()
-        }
-    }
+    GoogleMapsHelper.openLocationInGoogleMaps(
+        context = context,
+        latitude = lat,
+        longitude = lng,
+        label = label
+    )
 }
 
 private fun triggerArrivalHaptic(context: Context) {
